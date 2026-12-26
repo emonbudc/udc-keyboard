@@ -3,7 +3,7 @@
     android:settingsActivity="xyz.repdoc.udckeyboard.MainActivity"
     android:supportsSwitchingToNextInputMethod="true">
     <subtype
-        android:label="অভ্র (Phonetic)"
+        android:label="Avro (Phonetic)"
         android:imeSubtypeLocale="bn_BD"
         android:imeSubtypeMode="keyboard" />
     <subtype

@@ -16,7 +16,7 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 
-/** Onboarding (S01) + theme toggle + licence credit. Bangla UI, no AndroidX. */
+/** Onboarding (S01) + theme toggle + licence credit. English UI always (owner rule), no AndroidX. */
 class MainActivity : Activity() {
 
     private lateinit var statusText: TextView
@@ -48,7 +48,7 @@ class MainActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
         })
         header.addView(TextView(this).apply {
-            text = "বাংলা কীবোর্ড — অভ্র phonetic ও English"
+            text = "Bangla keyboard — Avro phonetic and English"
             textSize = 15f
             setTextColor(Color.parseColor("#A9B7CC"))
             setPadding(0, dp(6), 0, 0)
@@ -91,23 +91,23 @@ class MainActivity : Activity() {
         statusText = bodyText("")
         body.addView(statusText)
 
-        body.addView(sectionTitle("ধাপ ১ — কীবোর্ড চালু করুন"))
-        body.addView(bodyText("Settings-এ গিয়ে UDC Keyboard চালু (enable) করুন।"))
-        body.addView(actionButton("কীবোর্ড চালু করতে Settings খুলুন") {
+        body.addView(sectionTitle("Step 1 — Enable the keyboard"))
+        body.addView(bodyText("Open Settings and enable UDC Keyboard."))
+        body.addView(actionButton("Open Settings to enable") {
             startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
         })
 
-        body.addView(sectionTitle("ধাপ ২ — Default কীবোর্ড বেছে নিন"))
-        body.addView(bodyText("তালিকা থেকে UDC Keyboard বেছে নিন।"))
-        body.addView(actionButton("Default কীবোর্ড বেছে নিন") {
+        body.addView(sectionTitle("Step 2 — Choose the default keyboard"))
+        body.addView(bodyText("Pick UDC Keyboard from the list."))
+        body.addView(actionButton("Choose default keyboard") {
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
             imm.showInputMethodPicker()
         })
 
-        body.addView(sectionTitle("ধাপ ৩ — এখানে পরীক্ষা করুন"))
-        body.addView(bodyText("নিচের ঘরে tap করে Roman হরফে লিখুন, যেমন: ami banglay likhi — space দিলে বাংলা হয়ে বসবে। Spacebar বাঁয়ে/ডানে swipe করলে অভ্র ⇄ English বদলাবে।"))
+        body.addView(sectionTitle("Step 3 — Try it here"))
+        body.addView(bodyText("Tap the field below and type in Roman letters, for example: ami banglay likhi — pressing space commits the Bangla word. Swipe the spacebar left or right to switch between Avro and English."))
         body.addView(EditText(this).apply {
-            hint = "এখানে লিখুন…"
+            hint = "Type here…"
             textSize = 17f
             setTextColor(navy)
             setHintTextColor(secondary)
@@ -124,7 +124,7 @@ class MainActivity : Activity() {
         body.addView(sectionTitle("Theme"))
         val prefs = getSharedPreferences(Prefs.NAME, Context.MODE_PRIVATE)
         body.addView(Switch(this).apply {
-            text = "Dark-navy theme (বন্ধ থাকলে light)"
+            text = "Dark-navy theme (off = light)"
             textSize = 16f
             setTextColor(navy)
             isChecked = prefs.getBoolean(Prefs.KEY_DARK_THEME, false)
@@ -133,11 +133,11 @@ class MainActivity : Activity() {
             }
         })
 
-        body.addView(sectionTitle("সম্পর্কে"))
+        body.addView(sectionTitle("About"))
         body.addView(bodyText(
-            "UDC Keyboard v0.1.0 — offline, কোনো permission লাগে না, লেখা ফোনের বাইরে যায় না।\n\n" +
+            "UDC Keyboard v0.1.0 — offline, no permissions needed, your typing never leaves the phone.\n\n" +
                 "Phonetic engine: Ridmik Parser, Copyright (c) 2012 Shamim Hasnath, " +
-                "BSD-3-Clause licence-এর অধীনে ব্যবহৃত।"
+                "used under the BSD-3-Clause licence."
         ))
 
         root.addView(ScrollView(this).apply { addView(body) })
@@ -153,9 +153,9 @@ class MainActivity : Activity() {
         )
         val isDefault = current != null && current.startsWith(packageName)
         statusText.text = when {
-            isDefault -> "✓ UDC Keyboard এখন default কীবোর্ড।"
-            enabled -> "কীবোর্ড চালু আছে — এখন ধাপ ২-এ default বেছে নিন।"
-            else -> "কীবোর্ড এখনো চালু হয়নি — ধাপ ১ থেকে শুরু করুন।"
+            isDefault -> "✓ UDC Keyboard is now your default keyboard."
+            enabled -> "Keyboard is enabled — now choose it as default in step 2."
+            else -> "Keyboard is not enabled yet — start with step 1."
         }
     }
 }

@@ -1,18 +1,19 @@
 # UDC Keyboard
 
-বাংলা Android keyboard (IME) — phonetic (Roman → বাংলা), Jatiyo ও Probhat fixed layout, English, suggestion, emoji, voice, clipboard, theme ও settings।
+A Bangla Android keyboard (IME) — phonetic typing (Roman to Bangla), Jatiyo and Probhat fixed layouts, English, suggestions, emoji, voice typing, clipboard, themes and settings. Full parity is the goal, built in phases.
 
-নিজের original code ও design দিয়ে তৈরি হচ্ছে। Phonetic engine হিসেবে open-source **Ridmik Parser** (BSD-3-Clause, Copyright (c) 2012 Shamim Hasnath) licence মেনে ব্যবহার করা হয়েছে — বিস্তারিত `THIRD_PARTY_NOTICES.md`-এ। অন্য কোনো keyboard app-এর proprietary code, asset, logo বা dictionary data ব্যবহার করা হয়নি।
+Built with original code and design. The phonetic engine uses the open-source **Ridmik Parser** (BSD-3-Clause, Copyright (c) 2012 Shamim Hasnath) under its licence — see `THIRD_PARTY_NOTICES.md`. No proprietary code, assets, logos or dictionary data from any other keyboard app are used.
 
-## অবস্থা
+## Status
 
-Planning ধাপ: recon ও architecture তৈরি (`replica/` ফোল্ডারে)। Full parity লক্ষ্য, ধাপে ধাপে build হবে।
+v0.1.0 vertical slice: onboarding, phonetic (Avro-style) and English layouts, spacebar swipe to switch layouts, suggestion strip, symbol layer, simple emoji panel, light theme by default with a dark-navy option. Planning documents live in `replica/`.
 
 ## Build
 
-Compile শুধু GitHub Actions-এ হয় (`.github/workflows/build.yml`) — local compile নয়। APK পাওয়া যাবে Actions run-এর artifact থেকে।
+Compilation happens only on GitHub Actions (`.github/workflows/build.yml`) — never locally. The debug APK is available as an artifact of each Actions run.
 
-## নীতি
+## Principles
 
-- Offline-first: typing data ফোনের বাইরে যায় না, account লাগে না।
-- কোনো secret/keystore এই repo-তে থাকে না।
+- Offline-first: typing data never leaves the phone, no account needed, no permissions.
+- No secrets or keystores in this repository.
+- README and app UI are always in English; Bangla appears only as typed/suggestion content and layout names.
