@@ -108,8 +108,22 @@ class KeyboardService : InputMethodService(), KeyboardListener {
 
     private fun isPhonetic(): Boolean = keyboardView?.mode == LayoutMode.PHONETIC
 
-    private fun candidate(): String =
-        if (composing.isEmpty()) "" else parser.toBangla(composing.toString())
+    /**
+     * Own roman->Bangla correction map for words the parser gets wrong
+     * (owner-reported). Checked before the parser, so the composing
+     * text, the first suggestion and the space-commit all use the
+     * corrected form on an exact match. Add entries as reported.
+     */
+    private val romanOverrides = mapOf(
+        "ingreji" to "ইংরেজি",
+        "ingrejite" to "ইংরেজিতে"
+    )
+
+    private fun candidate(): String {
+        if (composing.isEmpty()) return ""
+        val roman = composing.toString()
+        return romanOverrides[roman.lowercase()] ?: parser.toBangla(roman)
+    }
 
     private fun refreshCandidates() {
         val view = keyboardView ?: return
