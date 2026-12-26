@@ -15,6 +15,7 @@ import net.hasnath.ridmikparser.RidmikParser
 class KeyboardService : InputMethodService(), KeyboardListener {
 
     private val parser = RidmikParser()
+    private val learnedDb by lazy { LearnedWordsDb(this) }
     private var keyboardView: KeyboardView? = null
     private val composing = StringBuilder()
 
@@ -32,6 +33,8 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         keyboardView?.let {
             applyTheme(it)
             it.suggestion = ""
+            val enabled = Prefs.enabledLayouts(this)
+            if (it.baseMode() !in enabled) it.setMode(enabled.first())
         }
     }
 
@@ -65,10 +68,30 @@ class KeyboardService : InputMethodService(), KeyboardListener {
     private fun commitComposing() {
         if (composing.isEmpty()) return
         val cand = candidate()
+        learnedDb.record(composing.toString(), cand)
         composing.clear()
         keyboardView?.suggestion = ""
         val ic = currentInputConnection ?: return
         ic.commitText(cand, 1)
+    }
+
+    // Jatiyo automatic vowel forming (as in m17n bn-national-jatiya): a vowel
+    // sign typed where no consonant precedes becomes the independent vowel.
+    private val karToIndependent = mapOf(
+        "া" to "আ", "ি" to "ই", "ী" to "ঈ", "ু" to "উ", "ূ" to "ঊ",
+        "ৃ" to "ঋ", "ে" to "এ", "ৈ" to "ঐ", "ো" to "ও", "ৌ" to "ঔ"
+    )
+
+    private fun jatiyoOutput(text: String): String {
+        val independent = karToIndependent[text] ?: return text
+        val ic = currentInputConnection ?: return independent
+        val before = ic.getTextBeforeCursor(1, 0)
+        val prev = before?.lastOrNull() ?: return independent
+        val code = prev.code
+        val afterConsonant = code in 0x0995..0x09B9 || code == 0x09DC ||
+            code == 0x09DD || code == 0x09DF || code == 0x09CE ||
+            code in 0x09BE..0x09CC || code == 0x09CD
+        return if (afterConsonant) text else independent
     }
 
     override fun onChar(text: String) {
@@ -79,7 +102,8 @@ class KeyboardService : InputMethodService(), KeyboardListener {
             updateComposing()
         } else {
             commitComposing()
-            ic.commitText(text, 1)
+            val out = if (keyboardView?.baseMode() == LayoutMode.JATIYO) jatiyoOutput(text) else text
+            ic.commitText(out, 1)
         }
     }
 
@@ -102,6 +126,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         val ic = currentInputConnection ?: return
         if (composing.isNotEmpty()) {
             val cand = candidate()
+            learnedDb.record(composing.toString(), cand)
             composing.clear()
             keyboardView?.suggestion = ""
             ic.commitText("$cand ", 1)
@@ -114,6 +139,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         val ic = currentInputConnection ?: return
         if (composing.isEmpty()) return
         val cand = candidate()
+        learnedDb.record(composing.toString(), cand)
         composing.clear()
         keyboardView?.suggestion = ""
         ic.commitText("$cand ", 1)
@@ -122,9 +148,10 @@ class KeyboardService : InputMethodService(), KeyboardListener {
     override fun onSpaceSwipe() {
         commitComposing()
         val view = keyboardView ?: return
-        view.setMode(
-            if (view.mode == LayoutMode.PHONETIC) LayoutMode.ENGLISH else LayoutMode.PHONETIC
-        )
+        val enabled = Prefs.enabledLayouts(this)
+        if (enabled.size < 2) return
+        val idx = enabled.indexOf(view.baseMode())
+        view.setMode(enabled[(idx + 1) % enabled.size])
     }
 
     override fun onEnter() {

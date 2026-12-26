@@ -10,7 +10,7 @@ import android.view.MotionEvent
 import android.view.View
 import kotlin.math.abs
 
-enum class LayoutMode { PHONETIC, ENGLISH, SYMBOLS, EMOJI }
+enum class LayoutMode { PHONETIC, JATIYO, ENGLISH, SYMBOLS, EMOJI }
 
 enum class KeyType { CHAR, SHIFT, BACKSPACE, SPACE, ENTER, SYMBOL_TOGGLE, EMOJI_TOGGLE, COMMA, PERIOD }
 
@@ -19,7 +19,8 @@ data class Key(
     val hint: String = "",
     val type: KeyType = KeyType.CHAR,
     val weight: Float = 1f,
-    val output: String = label
+    val output: String = label,
+    val shiftOutput: String = ""
 )
 
 interface KeyboardListener {
@@ -67,8 +68,11 @@ class KeyboardView(context: Context) : View(context) {
 
     fun setMode(newMode: LayoutMode) {
         if (newMode == LayoutMode.SYMBOLS || newMode == LayoutMode.EMOJI) {
-            if (mode == LayoutMode.PHONETIC || mode == LayoutMode.ENGLISH) previousMode = mode
+            if (mode != LayoutMode.SYMBOLS && mode != LayoutMode.EMOJI) previousMode = mode
+        } else {
+            previousMode = newMode
         }
+        shiftOn = false
         mode = newMode
         requestLayout()
         invalidate()
@@ -79,12 +83,14 @@ class KeyboardView(context: Context) : View(context) {
         invalidate()
     }
 
-    fun layoutName(): String = when (mode) {
+    fun layoutName(): String = when (if (mode == LayoutMode.SYMBOLS || mode == LayoutMode.EMOJI) previousMode else mode) {
         LayoutMode.PHONETIC -> "অভ্র"
-        LayoutMode.ENGLISH -> "English"
-        LayoutMode.SYMBOLS -> if (previousMode == LayoutMode.PHONETIC) "অভ্র" else "English"
-        LayoutMode.EMOJI -> if (previousMode == LayoutMode.PHONETIC) "অভ্র" else "English"
+        LayoutMode.JATIYO -> "জাতীয়"
+        else -> "English"
     }
+
+    fun baseMode(): LayoutMode =
+        if (mode == LayoutMode.SYMBOLS || mode == LayoutMode.EMOJI) previousMode else mode
 
     private fun letterRows(): List<List<Key>> {
         fun row(chars: String, hints: List<String>): List<Key> =
@@ -94,6 +100,36 @@ class KeyboardView(context: Context) : View(context) {
             row("asdfghjkl", listOf("@", "#", "&", "*", "-", "!", "?", "(", ")")),
             listOf(Key("⇧", type = KeyType.SHIFT, weight = 1.5f)) +
                 row("zxcvbnm", listOf("\"", "", "", "", "'", ":", "/")) +
+                listOf(Key("⌫", type = KeyType.BACKSPACE, weight = 1.5f)),
+            bottomRow()
+        )
+    }
+
+
+    /**
+     * Jatiyo (National) layout — Bangladesh standard BDS 1738 keymap as in
+     * xkeyboard-config symbols/bd (BCC specification), cross-checked with
+     * the EveryKeyboard National chart. Base label + shift variant (corner
+     * hint). F=ব/ভ, H=া/অ per BCC/xkb (one third-party macOS port swaps
+     * F/H; the standard was followed — see replica/build-log.md).
+     */
+    private fun jatiyoRows(): List<List<Key>> {
+        fun row(pairs: List<Pair<String, String>>): List<Key> =
+            pairs.map { (base, shift) -> Key(base, hint = shift, output = base, shiftOutput = shift) }
+        return listOf(
+            row(listOf(
+                "ঙ" to "ং", "য" to "য়", "ড" to "ঢ", "প" to "ফ", "ট" to "ঠ",
+                "চ" to "ছ", "জ" to "ঝ", "হ" to "ঞ", "গ" to "ঘ", "ড়" to "ঢ়"
+            )),
+            row(listOf(
+                "ৃ" to "ৗ", "ু" to "ূ", "ি" to "ী", "ব" to "ভ", "্" to "।",
+                "া" to "অ", "ক" to "খ", "ত" to "থ", "দ" to "ধ"
+            )),
+            listOf(Key("⇧", type = KeyType.SHIFT, weight = 1.5f)) +
+                row(listOf(
+                    "ঁ" to "ঃ", "ো" to "ৌ", "ে" to "ৈ", "র" to "ল",
+                    "ন" to "ণ", "স" to "ষ", "ম" to "শ"
+                )) +
                 listOf(Key("⌫", type = KeyType.BACKSPACE, weight = 1.5f)),
             bottomRow()
         )
@@ -123,8 +159,7 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     private fun bottomRow(symbolMode: Boolean = false): List<Key> {
-        val bangla = (mode == LayoutMode.PHONETIC) ||
-            ((mode == LayoutMode.SYMBOLS || mode == LayoutMode.EMOJI) && previousMode == LayoutMode.PHONETIC)
+        val bangla = baseMode() != LayoutMode.ENGLISH
         return listOf(
             Key(if (symbolMode) "ABC" else "?123", type = KeyType.SYMBOL_TOGGLE, weight = 1.3f),
             // U+FE0E forces text presentation: monochrome outline face in key
@@ -139,6 +174,7 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun rows(): List<List<Key>> = when (mode) {
         LayoutMode.PHONETIC, LayoutMode.ENGLISH -> letterRows()
+        LayoutMode.JATIYO -> jatiyoRows()
         LayoutMode.SYMBOLS -> symbolRows()
         LayoutMode.EMOJI -> emojiRows()
     }
@@ -214,7 +250,9 @@ class KeyboardView(context: Context) : View(context) {
             canvas.drawRoundRect(pk.rect, dp(8f), dp(8f), paint)
 
             var label = key.label
-            if (key.type == KeyType.CHAR && label.length == 1 && label[0].isLetter() && shiftOn) {
+            if (shiftOn && key.shiftOutput.isNotEmpty()) {
+                label = key.shiftOutput
+            } else if (key.type == KeyType.CHAR && label.length == 1 && label[0].isLetter() && label[0].code < 128 && shiftOn) {
                 label = label.uppercase()
             }
             textPaint.color = if (key.type == KeyType.SPACE) theme.textSecondary else theme.text
@@ -251,8 +289,16 @@ class KeyboardView(context: Context) : View(context) {
         when (key.type) {
             KeyType.CHAR -> {
                 var out = key.output
-                if (out.length == 1 && out[0].isLetter() && shiftOn) out = out.uppercase()
+                if (shiftOn && key.shiftOutput.isNotEmpty()) {
+                    out = key.shiftOutput
+                } else if (out.length == 1 && out[0].isLetter() && out[0].code < 128 && shiftOn) {
+                    out = out.uppercase()
+                }
                 l.onChar(out)
+                if (mode == LayoutMode.JATIYO && shiftOn) {
+                    shiftOn = false
+                    invalidate()
+                }
             }
             KeyType.SHIFT -> toggleShift()
             KeyType.BACKSPACE -> l.onBackspace()

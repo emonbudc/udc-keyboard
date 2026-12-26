@@ -6,7 +6,7 @@ Built with original code and design. The phonetic engine uses the open-source **
 
 ## Status
 
-v0.1.0 vertical slice: onboarding, phonetic (Avro-style) and English layouts, spacebar swipe to switch layouts, suggestion strip, symbol layer, simple emoji panel, light theme by default with a dark-navy option. Planning documents live in `replica/`.
+v0.2.0: onboarding and settings, Avro phonetic, Jatiyo (National, BDS 1738) and English layouts with a layout picker, spacebar swipe to cycle enabled layouts, suggestion strip, symbol layer, simple emoji panel, learned-words foundation, light theme by default with a dark-navy option. Planning documents live in `replica/`.
 
 ## Build
 

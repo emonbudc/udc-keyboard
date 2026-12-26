@@ -48,7 +48,7 @@ class MainActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
         })
         header.addView(TextView(this).apply {
-            text = "Bangla keyboard — Avro phonetic and English"
+            text = "Bangla keyboard — Avro phonetic, Jatiyo and English"
             textSize = 13f
             setTextColor(Color.parseColor("#A9B7CC"))
             setPadding(0, dp(3), 0, 0)
@@ -105,7 +105,7 @@ class MainActivity : Activity() {
         })
 
         body.addView(sectionTitle("Step 3 — Try it here"))
-        body.addView(bodyText("Tap the field below and type in Roman letters, for example: ami banglay likhi — pressing space commits the Bangla word. Swipe the spacebar left or right to switch between Avro and English."))
+        body.addView(bodyText("Tap the field below and type in Roman letters, for example: ami banglay likhi — pressing space commits the Bangla word. Swipe the spacebar left or right to switch layouts (Avro, Jatiyo, English)."))
         body.addView(EditText(this).apply {
             hint = "Type here…"
             textSize = 15f
@@ -121,8 +121,35 @@ class MainActivity : Activity() {
             )
         })
 
-        body.addView(sectionTitle("Theme"))
         val prefs = getSharedPreferences(Prefs.NAME, Context.MODE_PRIVATE)
+
+        body.addView(sectionTitle("Layouts"))
+        body.addView(bodyText("Choose which layouts the spacebar swipe cycles through. At least one layout must stay on."))
+        val layoutSwitches = mutableListOf<Switch>()
+        fun layoutSwitch(label: String, key: String) {
+            val sw = Switch(this).apply {
+                text = label
+                textSize = 14f
+                setTextColor(navy)
+                isChecked = prefs.getBoolean(key, true)
+                setOnCheckedChangeListener { _, checked ->
+                    if (!checked && layoutSwitches.count { it.isChecked } == 0) {
+                        // Guard: never leave the keyboard with no layout.
+                        isChecked = true
+                        statusText.text = "At least one layout must stay on."
+                    } else {
+                        prefs.edit().putBoolean(key, checked).apply()
+                    }
+                }
+            }
+            layoutSwitches.add(sw)
+            body.addView(sw)
+        }
+        layoutSwitch("Avro phonetic (অভ্র)", Prefs.KEY_LAYOUT_AVRO)
+        layoutSwitch("Jatiyo — National (জাতীয়)", Prefs.KEY_LAYOUT_JATIYO)
+        layoutSwitch("English", Prefs.KEY_LAYOUT_ENGLISH)
+
+        body.addView(sectionTitle("Theme"))
         body.addView(Switch(this).apply {
             text = "Dark-navy theme (off = light)"
             textSize = 14f
@@ -133,11 +160,26 @@ class MainActivity : Activity() {
             }
         })
 
-        body.addView(sectionTitle("About"))
+        body.addView(sectionTitle("Learned words"))
+        val learnedDb = LearnedWordsDb(this)
+        val learnedText = bodyText("")
+        fun refreshLearned() {
+            learnedText.text = "Words learned from your phonetic typing: ${learnedDb.totalWords()}. " +
+                "They stay on this phone and will power suggestions in a later version."
+        }
+        refreshLearned()
+        body.addView(learnedText)
+        body.addView(actionButton("Clear learned words") {
+            learnedDb.clear()
+            refreshLearned()
+        })
+
+        body.addView(sectionTitle("About & licences"))
         body.addView(bodyText(
-            "UDC Keyboard v0.1.1 — offline, no permissions needed, your typing never leaves the phone.\n\n" +
+            "UDC Keyboard v0.2.0 — offline, no permissions needed, your typing never leaves the phone.\n\n" +
                 "Phonetic engine: Ridmik Parser, Copyright (c) 2012 Shamim Hasnath, " +
-                "used under the BSD-3-Clause licence."
+                "used under the BSD-3-Clause licence.\n\n" +
+                "Jatiyo layout follows the Bangladesh national standard (BDS 1738) key positions."
         ))
 
         root.addView(ScrollView(this).apply { addView(body) })

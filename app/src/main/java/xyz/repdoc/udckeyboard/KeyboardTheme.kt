@@ -40,4 +40,17 @@ data class KeyboardTheme(
 object Prefs {
     const val NAME = "udc_keyboard_prefs"
     const val KEY_DARK_THEME = "dark_theme"
+    const val KEY_LAYOUT_AVRO = "layout_avro"
+    const val KEY_LAYOUT_JATIYO = "layout_jatiyo"
+    const val KEY_LAYOUT_ENGLISH = "layout_english"
+
+    /** Enabled layouts in swipe-cycle order: Avro -> Jatiyo -> English. */
+    fun enabledLayouts(context: android.content.Context): List<LayoutMode> {
+        val prefs = context.getSharedPreferences(NAME, android.content.Context.MODE_PRIVATE)
+        val list = mutableListOf<LayoutMode>()
+        if (prefs.getBoolean(KEY_LAYOUT_AVRO, true)) list.add(LayoutMode.PHONETIC)
+        if (prefs.getBoolean(KEY_LAYOUT_JATIYO, true)) list.add(LayoutMode.JATIYO)
+        if (prefs.getBoolean(KEY_LAYOUT_ENGLISH, true)) list.add(LayoutMode.ENGLISH)
+        return if (list.isEmpty()) listOf(LayoutMode.PHONETIC) else list
+    }
 }

@@ -1,8 +1,8 @@
 feature,area,priority,original,clone,notes
 Onboarding enable + set default IME,Setup,must,yes,partial,v0.1.0 slice: enable/default/test field; device test pending
 Bangla phonetic keyboard (Avro-style),Typing,must,yes,partial,v0.1.0 slice via Ridmik Parser BSD-3-Clause; device test pending
-English QWERTY with quick Bangla/English switch,Typing,must,yes,partial,v0.1.0 slice: spacebar swipe switch; device test pending
-National (Jatiyo) layout,Typing,must,yes,no,Play feature 2
+English QWERTY with quick Bangla/English switch,Typing,must,yes,partial,v0.2.0: spacebar swipe cycles enabled layouts Avro/Jatiyo/English; device test pending
+National (Jatiyo) layout,Typing,must,yes,partial,"v0.2.0: BDS 1738 keymap (xkb bd + chart cross-check), shift layer, auto vowel forming; device test pending"
 Probhat layout,Typing,should,yes,no,Play feature 2
 Word suggestion while composing,Suggestion,must,yes,partial,"v0.1.0 slice: single Bangla candidate in strip, no dictionary ranking yet"
 Next word suggestion,Suggestion,should,yes,no,Play feature 6
@@ -20,7 +20,7 @@ Chakma language add-on,Language,could,yes,no,Play feature 12
 Cursor move by holding/dragging space key,Editing,should,yes,no,Play feature 13
 Keyboard height portrait/landscape separate,Settings,should,yes,no,Play feature 14
 Contact-name suggestions (toggleable),Suggestion,could,yes,no,Play permission explanation
-User dictionary learned words,Suggestion,should,yes,no,Play permission explanation
+User dictionary learned words,Suggestion,should,yes,partial,"v0.2.0 foundation: SQLite learned_words written on phonetic commit, count+clear in settings; not used for suggestions yet"
 GIF panel,Emoji,could,unknown,no,Third-party claim only; not in Play feature list - unverified
 Ridmik brand/logo/theme assets,Brand,could,yes,skip,Their IP - clean-room exclusion
 Their dictionary/prediction data,Data,could,yes,skip,Proprietary data - build own wordlist
