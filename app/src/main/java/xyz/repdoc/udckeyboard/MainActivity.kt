@@ -3,206 +3,491 @@ package xyz.repdoc.udckeyboard
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.view.inputmethod.InputMethodManager
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
-import android.widget.Spinner
-import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Switch
+import android.widget.Spinner
 import android.widget.TextView
+import android.widget.Toast
 
-/** Onboarding (S01) + theme toggle + licence credit. English UI always (owner rule), no AndroidX. */
+/**
+ * Settings home + onboarding. English UI always (owner rule), no AndroidX.
+ *
+ * v0.5.0 redesign (owner mockup, iOS + HyperOS V4 mixed style): light
+ * blue gradient with soft waves, white rounded cards, iOS-style toggles,
+ * blue accent, own-drawn icons and a subtle Jatiyo Sriti Soudho
+ * silhouette at the bottom. Everything is drawn in code — no copied
+ * image assets. Differences from the mockup, on purpose: the subtitle
+ * and the Layouts card keep Probhat (the mockup omits it), and the
+ * sections the mockup does not show (number row, Advanced, Credits)
+ * stay reachable as expandable cards below.
+ */
 class MainActivity : Activity() {
 
-    private lateinit var statusText: TextView
+    private val navy = Color.parseColor("#0B1424")
+    private val accent = Color.parseColor("#0B63E5")
+    private val secondary = Color.parseColor("#44536B")
+    private val cardBorder = Color.parseColor("#D9E6F7")
+    private val iconTileBg = Color.parseColor("#E3EEFD")
+
+    private lateinit var statusCard: LinearLayout
+    private lateinit var statusIcon: StatusIconView
+    private lateinit var statusTitle: TextView
+    private lateinit var statusSub: TextView
+    private lateinit var setupBox: LinearLayout
+    private lateinit var learnedSub: TextView
+    private lateinit var learnedDb: LearnedWordsDb
+    private lateinit var scrollView: ScrollView
+    private lateinit var layoutsCard: LinearLayout
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+    private fun dpF(v: Float): Float = v * resources.displayMetrics.density
+
+    private fun roundedBg(color: Int, radiusDp: Float, strokeColor: Int? = null) =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dpF(radiusDp)
+            setColor(color)
+            if (strokeColor != null) setStroke(dp(1), strokeColor)
+        }
+
+    private fun card(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = roundedBg(Color.argb(242, 255, 255, 255), 24f, cardBorder)
+        elevation = dpF(3f)
+        setPadding(dp(16), dp(14), dp(16), dp(14))
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(14) }
+    }
+
+    private fun titleText(text: String, size: Float = 17f): TextView = TextView(this).apply {
+        this.text = text
+        textSize = size
+        setTextColor(navy)
+        typeface = Typeface.DEFAULT_BOLD
+    }
+
+    private fun subText(text: String, size: Float = 13f): TextView = TextView(this).apply {
+        this.text = text
+        textSize = size
+        setTextColor(secondary)
+    }
+
+    private fun iconTile(icon: IconView.Kind): FrameLayout = FrameLayout(this).apply {
+        background = roundedBg(iconTileBg, 14f)
+        layoutParams = LinearLayout.LayoutParams(dp(46), dp(46))
+        addView(IconView(this@MainActivity, icon, accent).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER)
+        })
+    }
+
+    /** Header row: icon tile + title/subtitle + optional chevron. */
+    private fun headerRow(
+        icon: IconView.Kind,
+        title: String,
+        subtitle: String,
+        chevron: String? = null
+    ): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row.addView(iconTile(icon))
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, dp(8), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+            )
+        }
+        texts.addView(titleText(title))
+        texts.addView(subText(subtitle))
+        row.addView(texts)
+        if (chevron != null) {
+            row.addView(TextView(this).apply {
+                text = chevron
+                textSize = 20f
+                setTextColor(secondary)
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(28), dp(40))
+            })
+        }
+        return row
+    }
+
+    private fun divider(): View = View(this).apply {
+        setBackgroundColor(Color.parseColor("#E4EDF9"))
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(1)
+        ).apply { topMargin = dp(10); bottomMargin = dp(10) }
+    }
+
+    private fun actionButton(text: String, onClick: () -> Unit): Button = Button(this).apply {
+        this.text = text
+        textSize = 14f
+        setTextColor(Color.WHITE)
+        typeface = Typeface.DEFAULT_BOLD
+        background = roundedBg(accent, 16f)
+        stateListAnimator = null
+        setPadding(dp(14), dp(10), dp(14), dp(10))
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(8) }
+        setOnClickListener { onClick() }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        val navy = Color.parseColor("#0B1424")
-        val accent = Color.parseColor("#0B57D0")
-        val bg = Color.parseColor("#F4F7FC")
-        val secondary = Color.parseColor("#44536B")
-
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(bg)
-        }
-
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(navy)
-            setPadding(dp(16), dp(16), dp(16), dp(14))
-        }
-        header.addView(TextView(this).apply {
-            text = "UDC Keyboard"
-            textSize = 20f
-            setTextColor(Color.WHITE)
-            typeface = Typeface.DEFAULT_BOLD
-        })
-        header.addView(TextView(this).apply {
-            text = "Bangla keyboard — Avro phonetic, Jatiyo, Probhat and English"
-            textSize = 13f
-            setTextColor(Color.parseColor("#A9B7CC"))
-            setPadding(0, dp(3), 0, 0)
-        })
-        root.addView(header)
+        learnedDb = LearnedWordsDb(this)
+        val prefs = getSharedPreferences(Prefs.NAME, Context.MODE_PRIVATE)
 
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(20))
+            setPadding(dp(16), dp(20), dp(16), dp(120))
         }
 
-        fun sectionTitle(text: String): TextView = TextView(this).apply {
-            this.text = text
-            textSize = 15f
-            setTextColor(navy)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, dp(14), 0, dp(4))
-        }
-
-        fun bodyText(text: String): TextView = TextView(this).apply {
-            this.text = text
-            textSize = 13.5f
-            setTextColor(secondary)
-            setPadding(0, 0, 0, dp(8))
-        }
-
-        fun actionButton(text: String, onClick: () -> Unit): Button = Button(this).apply {
-            this.text = text
-            textSize = 14f
-            setTextColor(Color.WHITE)
-            setBackgroundColor(accent)
-            setPadding(dp(14), dp(9), dp(14), dp(9))
+        // ---- header -----------------------------------------------------
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(6) }
-            setOnClickListener { onClick() }
+            ).apply { bottomMargin = dp(18) }
         }
+        header.addView(AppIconView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(76), dp(76))
+            elevation = dpF(4f)
+        })
+        val headerTexts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+            )
+        }
+        headerTexts.addView(titleText("UDC Keyboard", 26f))
+        headerTexts.addView(subText(
+            "Bangla keyboard — Avro phonetic, Jatiyo, Probhat and English", 13.5f
+        ).apply { setPadding(0, dp(3), 0, 0) })
+        header.addView(headerTexts)
+        body.addView(header)
 
-        statusText = bodyText("")
-        body.addView(statusText)
-
-        body.addView(sectionTitle("Step 1 — Enable the keyboard"))
-        body.addView(bodyText("Open Settings and enable UDC Keyboard."))
-        body.addView(actionButton("Open Settings to enable") {
+        // ---- status / setup card ---------------------------------------
+        statusCard = card()
+        val statusRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        statusIcon = StatusIconView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(46), dp(46))
+        }
+        statusRow.addView(statusIcon)
+        val statusTexts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+            )
+        }
+        statusTitle = titleText("Set up UDC Keyboard")
+        statusSub = subText("")
+        statusTexts.addView(statusTitle)
+        statusTexts.addView(statusSub)
+        statusRow.addView(statusTexts)
+        statusCard.addView(statusRow)
+        setupBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        setupBox.addView(subText(
+            "Step 1 — Open Settings and enable UDC Keyboard."
+        ).apply { setPadding(0, dp(12), 0, 0) })
+        setupBox.addView(actionButton("Open Settings to enable") {
             startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
         })
-
-        body.addView(sectionTitle("Step 2 — Choose the default keyboard"))
-        body.addView(bodyText("Pick UDC Keyboard from the list."))
-        body.addView(actionButton("Choose default keyboard") {
+        setupBox.addView(subText(
+            "Step 2 — Pick UDC Keyboard as the default keyboard."
+        ).apply { setPadding(0, dp(12), 0, 0) })
+        setupBox.addView(actionButton("Choose default keyboard") {
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
             imm.showInputMethodPicker()
         })
+        statusCard.addView(setupBox)
+        body.addView(statusCard)
 
-        body.addView(sectionTitle("Step 3 — Try it here"))
-        body.addView(bodyText("Tap the field below and type in Roman letters, for example: ami banglay likhi — pressing space commits the Bangla word. Swipe the spacebar left or right to switch layouts (Avro, Jatiyo, English; Probhat if enabled below)."))
-        body.addView(EditText(this).apply {
-            hint = "Type here…"
+        // ---- keyboard settings shortcut --------------------------------
+        val settingsCard = card()
+        settingsCard.addView(headerRow(
+            IconView.Kind.KEYBOARD, "Keyboard Settings",
+            "Open settings to manage UDC Keyboard.", "›"
+        ))
+        settingsCard.setOnClickListener {
+            scrollView.post {
+                scrollView.smoothScrollTo(0, layoutsCard.top - dp(8))
+            }
+        }
+        body.addView(settingsCard)
+
+        // ---- try typing --------------------------------------------------
+        val tryCard = card()
+        val tryRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        tryRow.addView(IconView(this, IconView.Kind.PENCIL, secondary).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
+        })
+        val testField = EditText(this).apply {
+            hint = "Try typing here..."
             // No-suggestions keeps Android's spellchecker from underlining
             // Bangla words in red in this test field.
             inputType = InputType.TYPE_CLASS_TEXT or
                 InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
                 InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            textSize = 15f
+            textSize = 16f
             setTextColor(navy)
-            setHintTextColor(secondary)
-            setBackgroundColor(Color.WHITE)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            minLines = 2
-            gravity = Gravity.TOP
+            setHintTextColor(Color.parseColor("#7A8AA5"))
+            background = null
+            setPadding(dp(10), dp(6), dp(6), dp(6))
+            minLines = 1
+            gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
             )
-        })
-
-        val prefs = getSharedPreferences(Prefs.NAME, Context.MODE_PRIVATE)
-
-        body.addView(sectionTitle("Layouts"))
-        body.addView(bodyText("Choose which layouts the spacebar swipe cycles through. At least one layout must stay on."))
-        val layoutSwitches = mutableListOf<Switch>()
-        fun layoutSwitch(label: String, key: String, defaultOn: Boolean = true) {
-            val sw = Switch(this).apply {
-                text = label
-                textSize = 14f
-                setTextColor(navy)
-                isChecked = prefs.getBoolean(key, defaultOn)
-                setOnCheckedChangeListener { _, checked ->
-                    if (!checked && layoutSwitches.count { it.isChecked } == 0) {
-                        // Guard: never leave the keyboard with no layout.
-                        isChecked = true
-                        statusText.text = "At least one layout must stay on."
-                    } else {
-                        prefs.edit().putBoolean(key, checked).apply()
-                    }
+        }
+        tryRow.addView(testField)
+        // Send-style button: clears the test field (functional, not decor).
+        val clearButton = TextView(this).apply {
+            text = "➤"
+            textSize = 16f
+            setTextColor(accent)
+            gravity = Gravity.CENTER
+            background = roundedBg(iconTileBg, 16f)
+            contentDescription = "Clear the test field"
+            layoutParams = LinearLayout.LayoutParams(dp(46), dp(42))
+            setOnClickListener {
+                if (testField.text.isNotEmpty()) {
+                    testField.text.clear()
+                    Toast.makeText(
+                        this@MainActivity, "Test field cleared", Toast.LENGTH_SHORT
+                    ).show()
                 }
             }
-            layoutSwitches.add(sw)
-            body.addView(sw)
         }
-        layoutSwitch("Avro phonetic (অভ্র)", Prefs.KEY_LAYOUT_AVRO)
-        layoutSwitch("Jatiyo — National (জাতীয়)", Prefs.KEY_LAYOUT_JATIYO)
-        layoutSwitch("Probhat (প্রভাত)", Prefs.KEY_LAYOUT_PROBHAT, defaultOn = false)
-        layoutSwitch("English", Prefs.KEY_LAYOUT_ENGLISH)
+        tryRow.addView(clearButton)
+        tryCard.addView(tryRow)
+        tryCard.addView(subText(
+            "Type in Roman letters, for example: ami banglay likhi — " +
+                "pressing space commits the Bangla word. Swipe the spacebar " +
+                "to switch layouts.", 12f
+        ).apply { setPadding(0, dp(8), 0, 0) })
+        body.addView(tryCard)
 
-        body.addView(sectionTitle("Keyboard"))
-        body.addView(Switch(this).apply {
-            text = "Number row (extra row of digits above the letters)"
-            textSize = 14f
-            setTextColor(navy)
-            isChecked = prefs.getBoolean(Prefs.KEY_NUMBER_ROW, false)
-            setOnCheckedChangeListener { _, checked ->
-                prefs.edit().putBoolean(Prefs.KEY_NUMBER_ROW, checked).apply()
-            }
-        })
-        body.addView(bodyText(
-            "Bangla layouts show Bangla digits, English shows Latin digits. " +
-                "Long-press a digit for the other script. The keyboard gets taller while this is on."
-        ))
-
-        body.addView(sectionTitle("Theme"))
-        body.addView(Switch(this).apply {
-            text = "Dark-navy theme (off = light)"
-            textSize = 14f
-            setTextColor(navy)
-            isChecked = prefs.getBoolean(Prefs.KEY_DARK_THEME, false)
-            setOnCheckedChangeListener { _, checked ->
-                prefs.edit().putBoolean(Prefs.KEY_DARK_THEME, checked).apply()
-            }
-        })
-
-        body.addView(sectionTitle("Learned words"))
-        val learnedDb = LearnedWordsDb(this)
-        val learnedText = bodyText("")
-        fun refreshLearned() {
-            learnedText.text = "Words learned from your phonetic typing: ${learnedDb.totalWords()}. " +
-                "They stay on this phone and appear in the suggestion strip while you type."
+        // ---- layouts + theme ---------------------------------------------
+        layoutsCard = card()
+        val layoutRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val layoutsHeader = headerRow(
+            IconView.Kind.LAYERS, "Layouts",
+            "Choose layouts for spacebar swipe.", "⌃"
+        )
+        layoutsHeader.setOnClickListener {
+            val expand = layoutRows.visibility != View.VISIBLE
+            layoutRows.visibility = if (expand) View.VISIBLE else View.GONE
+            (layoutsHeader.getChildAt(2) as? TextView)?.text = if (expand) "⌃" else "⌄"
         }
-        refreshLearned()
-        body.addView(learnedText)
-        body.addView(actionButton("Clear learned words") {
+        layoutsCard.addView(layoutsHeader)
+
+        val layoutToggles = mutableListOf<ToggleView>()
+        fun toggleRow(
+            parent: LinearLayout,
+            glyph: String?,
+            icon: IconView.Kind?,
+            label: String,
+            subtitle: String?,
+            initial: Boolean,
+            onChange: (Boolean) -> Boolean
+        ): ToggleView {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), 0, dp(4))
+            }
+            if (glyph != null) {
+                row.addView(TextView(this).apply {
+                    text = glyph
+                    textSize = 21f
+                    setTextColor(accent)
+                    typeface = Typeface.DEFAULT_BOLD
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(dp(36), dp(40))
+                })
+            } else if (icon != null) {
+                row.addView(IconView(this, icon, accent).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(36), dp(30))
+                })
+            }
+            val texts = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(8), 0, dp(8), 0)
+                layoutParams = LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                )
+            }
+            texts.addView(TextView(this).apply {
+                text = label
+                textSize = 15.5f
+                setTextColor(navy)
+            })
+            if (subtitle != null) texts.addView(subText(subtitle, 12.5f))
+            row.addView(texts)
+            val toggle = ToggleView(this, accent).apply {
+                isChecked = initial
+                contentDescription = label
+                layoutParams = LinearLayout.LayoutParams(dp(52), dp(32))
+                onToggle = { checked -> onChange(checked) }
+            }
+            row.addView(toggle)
+            parent.addView(row)
+            return toggle
+        }
+
+        fun layoutToggle(glyph: String?, icon: IconView.Kind?, label: String,
+                         key: String, defaultOn: Boolean = true) {
+            layoutRows.addView(divider())
+            val toggle = toggleRow(
+                layoutRows, glyph, icon, label, null,
+                prefs.getBoolean(key, defaultOn)
+            ) { checked ->
+                if (!checked && layoutToggles.count { it.isChecked } <= 1) {
+                    // Guard: never leave the keyboard with no layout.
+                    Toast.makeText(
+                        this, "At least one layout must stay on.", Toast.LENGTH_SHORT
+                    ).show()
+                    false
+                } else {
+                    prefs.edit().putBoolean(key, checked).apply()
+                    true
+                }
+            }
+            layoutToggles.add(toggle)
+        }
+        layoutToggle("অ", null, "Avro phonetic (অভ্র)", Prefs.KEY_LAYOUT_AVRO)
+        layoutToggle("ন", null, "Jatiyo — National (জাতীয়)", Prefs.KEY_LAYOUT_JATIYO)
+        layoutToggle("প", null, "Probhat (প্রভাত)", Prefs.KEY_LAYOUT_PROBHAT, defaultOn = false)
+        layoutToggle(null, IconView.Kind.GLOBE, "English", Prefs.KEY_LAYOUT_ENGLISH)
+
+        layoutRows.addView(divider())
+        toggleRow(
+            layoutRows, null, IconView.Kind.PALETTE, "Theme",
+            "Dark-navy theme (off = light)",
+            prefs.getBoolean(Prefs.KEY_DARK_THEME, false)
+        ) { checked ->
+            prefs.edit().putBoolean(Prefs.KEY_DARK_THEME, checked).apply()
+            true
+        }
+        layoutsCard.addView(layoutRows)
+        body.addView(layoutsCard)
+
+        // ---- keyboard (number row) ---------------------------------------
+        val keyboardCard = card()
+        toggleRow(
+            keyboardCard, null, IconView.Kind.KEYBOARD, "Number row",
+            "Extra row of digits above the letters. Bangla layouts show " +
+                "Bangla digits, English shows Latin digits; long-press a " +
+                "digit for the other script. The keyboard gets taller " +
+                "while this is on.",
+            prefs.getBoolean(Prefs.KEY_NUMBER_ROW, false)
+        ) { checked ->
+            prefs.edit().putBoolean(Prefs.KEY_NUMBER_ROW, checked).apply()
+            true
+        }
+        body.addView(keyboardCard)
+
+        // ---- learned words -------------------------------------------------
+        val learnedCard = card()
+        val learnedBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        val learnedHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        learnedHeader.addView(iconTile(IconView.Kind.BULB))
+        val learnedTexts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, dp(8), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+            )
+        }
+        learnedTexts.addView(titleText("Learned words"))
+        learnedSub = subText("")
+        learnedTexts.addView(learnedSub)
+        learnedHeader.addView(learnedTexts)
+        val learnedChevron = TextView(this).apply {
+            text = "›"
+            textSize = 20f
+            setTextColor(secondary)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(40))
+        }
+        learnedHeader.addView(learnedChevron)
+        learnedCard.addView(learnedHeader)
+        learnedBox.addView(subText(
+            "Words learned from your phonetic typing stay on this phone " +
+                "and appear in the suggestion strip while you type."
+        ).apply { setPadding(0, dp(10), 0, 0) })
+        learnedBox.addView(actionButton("Clear learned words") {
             learnedDb.clear()
             refreshLearned()
         })
+        learnedCard.addView(learnedBox)
+        learnedHeader.setOnClickListener {
+            val expand = learnedBox.visibility != View.VISIBLE
+            learnedBox.visibility = if (expand) View.VISIBLE else View.GONE
+            learnedChevron.text = if (expand) "⌄" else "›"
+        }
+        body.addView(learnedCard)
+        refreshLearned()
 
-
-        body.addView(sectionTitle("Advanced"))
+        // ---- advanced -------------------------------------------------------
+        val advancedCard = card()
+        val advancedBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        val advancedHeader = headerRow(
+            IconView.Kind.SLIDERS, "Advanced",
+            "Popup, vibration, sound, delays and voice engine.", "›"
+        )
+        advancedHeader.setOnClickListener {
+            val expand = advancedBox.visibility != View.VISIBLE
+            advancedBox.visibility = if (expand) View.VISIBLE else View.GONE
+            (advancedHeader.getChildAt(2) as? TextView)?.text = if (expand) "⌄" else "›"
+        }
+        advancedCard.addView(advancedHeader)
 
         fun choiceRow(
             label: String,
@@ -210,16 +495,22 @@ class MainActivity : Activity() {
             currentIndex: Int,
             onPick: (Int) -> Unit
         ) {
-            body.addView(bodyText(label))
+            advancedBox.addView(divider())
+            advancedBox.addView(subText(label, 13.5f).apply {
+                setTextColor(navy)
+                setPadding(0, 0, 0, dp(6))
+            })
             val spinner = Spinner(this).apply {
                 adapter = ArrayAdapter(
                     this@MainActivity, android.R.layout.simple_spinner_dropdown_item, options
                 )
                 setSelection(currentIndex, false)
+                background = roundedBg(Color.parseColor("#EEF4FD"), 12f, cardBorder)
+                setPadding(dp(12), dp(8), dp(12), dp(8))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(10) }
+                )
                 onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                     override fun onItemSelected(
                         parent: AdapterView<*>?, view: View?, position: Int, id: Long
@@ -227,19 +518,18 @@ class MainActivity : Activity() {
                     override fun onNothingSelected(parent: AdapterView<*>?) {}
                 }
             }
-            body.addView(spinner)
+            advancedBox.addView(spinner)
         }
 
-        fun toggleRow(label: String, key: String, defaultOn: Boolean) {
-            body.addView(Switch(this).apply {
-                text = label
-                textSize = 14f
-                setTextColor(navy)
-                isChecked = prefs.getBoolean(key, defaultOn)
-                setOnCheckedChangeListener { _, checked ->
-                    prefs.edit().putBoolean(key, checked).apply()
-                }
-            })
+        fun advancedToggle(label: String, key: String, defaultOn: Boolean) {
+            advancedBox.addView(divider())
+            toggleRow(
+                advancedBox, null, null, label, null,
+                prefs.getBoolean(key, defaultOn)
+            ) { checked ->
+                prefs.edit().putBoolean(key, checked).apply()
+                true
+            }
         }
 
         val popupOptions = listOf(0, 100, 200, 300)
@@ -249,7 +539,7 @@ class MainActivity : Activity() {
             popupOptions.indexOf(prefs.getInt(Prefs.KEY_POPUP_DELAY, 0)).coerceAtLeast(0)
         ) { prefs.edit().putInt(Prefs.KEY_POPUP_DELAY, popupOptions[it]).apply() }
 
-        toggleRow("Keypress vibration", Prefs.KEY_VIBRATION_ON, true)
+        advancedToggle("Keypress vibration", Prefs.KEY_VIBRATION_ON, true)
         val vibrationOptions = listOf(5, 10, 15, 25, 40)
         choiceRow(
             "Keypress vibration duration",
@@ -257,7 +547,7 @@ class MainActivity : Activity() {
             vibrationOptions.indexOf(prefs.getInt(Prefs.KEY_VIBRATION_MS, 15)).coerceAtLeast(0)
         ) { prefs.edit().putInt(Prefs.KEY_VIBRATION_MS, vibrationOptions[it]).apply() }
 
-        toggleRow("Keypress sound", Prefs.KEY_SOUND_ON, false)
+        advancedToggle("Keypress sound", Prefs.KEY_SOUND_ON, false)
         val volumeOptions = listOf(0.3f, 0.6f, 1.0f)
         choiceRow(
             "Keypress sound volume",
@@ -290,11 +580,11 @@ class MainActivity : Activity() {
             ).coerceAtLeast(0)
         ) { prefs.edit().putInt(Prefs.KEY_SPACE_CURSOR_SPEED, spaceSpeedOptions[it]).apply() }
 
-        toggleRow(
+        advancedToggle(
             "Emoji for physical keyboard (Alt key shows the emoji panel)",
             Prefs.KEY_EMOJI_PHYSICAL, true
         )
-        toggleRow(
+        advancedToggle(
             "Show typed word as the first suggestion in phonetic mode",
             Prefs.KEY_SHOW_TYPED, false
         )
@@ -318,14 +608,35 @@ class MainActivity : Activity() {
             voiceEngines.indexOf(savedEngine).coerceAtLeast(0)
         ) { prefs.edit().putString(Prefs.KEY_VOICE_ENGINE, voiceEngines[it]).apply() }
 
-        body.addView(sectionTitle("About"))
-        body.addView(bodyText(
-            "UDC Keyboard v0.4.0 — offline; the only permission is vibration for keypress feedback. Your typing and clipboard history never leave the phone."
-        ))
+        advancedCard.addView(advancedBox)
+        body.addView(advancedCard)
 
+        // ---- about & credits -------------------------------------------------
+        val aboutCard = card()
+        val aboutBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        val aboutHeader = headerRow(
+            IconView.Kind.INFO, "About & Credits",
+            "Version, privacy and third-party licences.", "›"
+        )
+        aboutHeader.setOnClickListener {
+            val expand = aboutBox.visibility != View.VISIBLE
+            aboutBox.visibility = if (expand) View.VISIBLE else View.GONE
+            (aboutHeader.getChildAt(2) as? TextView)?.text = if (expand) "⌄" else "›"
+        }
+        aboutCard.addView(aboutHeader)
+        aboutBox.addView(subText(
+            "UDC Keyboard v0.5.0 — offline; the only permission is vibration " +
+                "for keypress feedback. Your typing, clipboard history and " +
+                "recent emoji never leave the phone."
+        ).apply { setPadding(0, dp(10), 0, dp(6)) })
+        aboutBox.addView(titleText("Credits", 15f).apply {
+            setPadding(0, dp(6), 0, dp(4))
+        })
         // Dedicated Credits section (owner instruction): every third-party
         // component with its licence. Add new entries to this list.
-        body.addView(sectionTitle("Credits"))
         val credits = listOf(
             "Ridmik Parser — phonetic (Roman to Bangla) engine. " +
                 "Copyright (c) 2012 Shamim Hasnath. " +
@@ -345,17 +656,46 @@ class MainActivity : Activity() {
                 "as published in xkeyboard-config.",
             "Probhat layout — key positions follow the standard Probhat layout " +
                 "as published in xkeyboard-config (bd probhat variant).",
+            "Emoji — standard Unicode emoji characters, grouped into " +
+                "categories by UDC Keyboard and rendered by the phone's " +
+                "system emoji font. No emoji images are bundled.",
             "Everything else — keyboard code, design, settings and the small " +
                 "built-in common-word list — is original to UDC Keyboard. " +
                 "No proprietary code, assets, logos or dictionary data from any " +
                 "other keyboard app are used."
         )
         credits.forEach { credit ->
-            body.addView(bodyText("•  $credit"))
+            aboutBox.addView(subText("•  $credit").apply {
+                setPadding(0, 0, 0, dp(8))
+            })
         }
+        aboutCard.addView(aboutBox)
+        body.addView(aboutCard)
 
-        root.addView(ScrollView(this).apply { addView(body) })
+        // ---- root: gradient/wave background behind the scroll ---------------
+        scrollView = ScrollView(this).apply {
+            isFillViewport = true
+            addView(body)
+        }
+        val root = FrameLayout(this)
+        root.addView(BackgroundView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        })
+        root.addView(scrollView.apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        })
         setContentView(root)
+    }
+
+    private fun refreshLearned() {
+        learnedSub.text =
+            "${learnedDb.totalWords()} words learned. Tap to view your learned words."
     }
 
     override fun onResume() {
@@ -366,10 +706,345 @@ class MainActivity : Activity() {
             contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD
         )
         val isDefault = current != null && current.startsWith(packageName)
-        statusText.text = when {
-            isDefault -> "✓ UDC Keyboard is now your default keyboard."
-            enabled -> "Keyboard is enabled — now choose it as default in step 2."
-            else -> "Keyboard is not enabled yet — start with step 1."
+        statusIcon.isDefault = isDefault
+        when {
+            isDefault -> {
+                statusCard.background =
+                    roundedBg(Color.parseColor("#DFF3E4"), 24f, Color.parseColor("#B9E4C6"))
+                statusTitle.text = "Default Keyboard"
+                statusSub.text = "UDC Keyboard is now your default keyboard."
+                setupBox.visibility = View.GONE
+            }
+            enabled -> {
+                statusCard.background =
+                    roundedBg(Color.argb(242, 255, 255, 255), 24f, cardBorder)
+                statusTitle.text = "Almost there"
+                statusSub.text = "Keyboard is enabled — now choose it as default in step 2."
+                setupBox.visibility = View.VISIBLE
+            }
+            else -> {
+                statusCard.background =
+                    roundedBg(Color.argb(242, 255, 255, 255), 24f, cardBorder)
+                statusTitle.text = "Set up UDC Keyboard"
+                statusSub.text = "Keyboard is not enabled yet — start with step 1."
+                setupBox.visibility = View.VISIBLE
+            }
         }
+        if (::learnedSub.isInitialized) refreshLearned()
+    }
+}
+
+/** iOS-style toggle: blue track when on, grey when off, white knob. */
+private class ToggleView(context: Context, private val accent: Int) : View(context) {
+    var isChecked: Boolean = false
+        set(value) { field = value; invalidate() }
+    /** Return false to reject the change (e.g. last-layout guard). */
+    var onToggle: ((Boolean) -> Boolean)? = null
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    init {
+        isClickable = true
+        setOnClickListener {
+            val next = !isChecked
+            if (onToggle?.invoke(next) != false) isChecked = next
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val h = height.toFloat()
+        val w = width.toFloat()
+        paint.color = if (isChecked) accent else Color.parseColor("#C7D2E4")
+        canvas.drawRoundRect(RectF(0f, 0f, w, h), h / 2f, h / 2f, paint)
+        val knobR = h / 2f - h * 0.09f
+        val knobX = if (isChecked) w - h / 2f else h / 2f
+        paint.color = Color.argb(50, 11, 20, 36)
+        canvas.drawCircle(knobX, h / 2f + h * 0.04f, knobR, paint)
+        paint.color = Color.WHITE
+        canvas.drawCircle(knobX, h / 2f, knobR, paint)
+    }
+}
+
+/** Small own-drawn line icons (stroke style, accent colour). */
+private class IconView(
+    context: Context,
+    private val kind: Kind,
+    private val color: Int
+) : View(context) {
+    enum class Kind { KEYBOARD, LAYERS, PALETTE, BULB, GLOBE, PENCIL, SLIDERS, INFO }
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val u = minOf(w, h) / 24f // design unit on a 24 grid
+        val ox = (w - 24f * u) / 2f
+        val oy = (h - 24f * u) / 2f
+        fun x(v: Float) = ox + v * u
+        fun y(v: Float) = oy + v * u
+        paint.color = color
+        paint.strokeWidth = 1.9f * u
+        fill.color = color
+        when (kind) {
+            Kind.KEYBOARD -> {
+                canvas.drawRoundRect(RectF(x(2f), y(6f), x(22f), y(18f)), 3f * u, 3f * u, paint)
+                for (row in 0..1) for (col in 0..4) {
+                    canvas.drawCircle(x(5.5f + col * 3.25f), y(9.5f + row * 4f), 1.05f * u, fill)
+                }
+                canvas.drawLine(x(8f), y(16f), x(16f), y(16f), paint)
+            }
+            Kind.LAYERS -> {
+                for (i in 0..2) {
+                    val top = 4f + i * 5f
+                    val path = Path().apply {
+                        moveTo(x(12f), y(top))
+                        lineTo(x(21f), y(top + 4.5f))
+                        lineTo(x(12f), y(top + 9f))
+                        lineTo(x(3f), y(top + 4.5f))
+                        close()
+                    }
+                    if (i == 0) canvas.drawPath(path, fill) else canvas.drawPath(path, paint)
+                }
+            }
+            Kind.PALETTE -> {
+                canvas.drawCircle(x(12f), y(12f), 9f * u, paint)
+                listOf(8f to 9f, 13f to 7.5f, 16.5f to 11f, 9f to 14.5f).forEach { (cx, cy) ->
+                    canvas.drawCircle(x(cx), y(cy), 1.5f * u, fill)
+                }
+                canvas.drawCircle(x(15.5f), y(15.5f), 2.2f * u, paint)
+            }
+            Kind.BULB -> {
+                canvas.drawCircle(x(12f), y(10f), 6f * u, paint)
+                canvas.drawLine(x(9.5f), y(18f), x(14.5f), y(18f), paint)
+                canvas.drawLine(x(10.5f), y(21f), x(13.5f), y(21f), paint)
+                canvas.drawLine(x(12f), y(1.5f), x(12f), y(3f), paint)
+                canvas.drawLine(x(4f), y(5f), x(5.2f), y(6.2f), paint)
+                canvas.drawLine(x(20f), y(5f), x(18.8f), y(6.2f), paint)
+            }
+            Kind.GLOBE -> {
+                canvas.drawCircle(x(12f), y(12f), 9f * u, paint)
+                canvas.drawOval(RectF(x(7.5f), y(3f), x(16.5f), y(21f)), paint)
+                canvas.drawLine(x(3.4f), y(9f), x(20.6f), y(9f), paint)
+                canvas.drawLine(x(3.4f), y(15f), x(20.6f), y(15f), paint)
+            }
+            Kind.PENCIL -> {
+                val path = Path().apply {
+                    moveTo(x(4f), y(20f))
+                    lineTo(x(5.5f), y(15f))
+                    lineTo(x(16.5f), y(4f))
+                    lineTo(x(20f), y(7.5f))
+                    lineTo(x(9f), y(18.5f))
+                    close()
+                }
+                canvas.drawPath(path, paint)
+                canvas.drawLine(x(14.5f), y(6f), x(18f), y(9.5f), paint)
+            }
+            Kind.SLIDERS -> {
+                listOf(7f, 12f, 17f).forEachIndexed { i, ly ->
+                    canvas.drawLine(x(4f), y(ly), x(20f), y(ly), paint)
+                    val kx = listOf(9f, 15f, 7f)[i]
+                    fill.color = Color.WHITE
+                    canvas.drawCircle(x(kx), y(ly), 2.4f * u, fill)
+                    fill.color = color
+                    canvas.drawCircle(x(kx), y(ly), 2.4f * u, paint)
+                }
+            }
+            Kind.INFO -> {
+                canvas.drawCircle(x(12f), y(12f), 9f * u, paint)
+                canvas.drawCircle(x(12f), y(8f), 1.3f * u, fill)
+                canvas.drawLine(x(12f), y(11.5f), x(12f), y(16.5f), paint)
+            }
+        }
+    }
+}
+
+/** Green check circle when default; blue keyboard tile while setting up. */
+private class StatusIconView(context: Context) : View(context) {
+    var isDefault: Boolean = false
+        set(value) { field = value; invalidate() }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val cx = width / 2f
+        val cy = height / 2f
+        val r = minOf(width, height) / 2f
+        if (isDefault) {
+            paint.color = Color.parseColor("#16A34A")
+            canvas.drawCircle(cx, cy, r, paint)
+            stroke.color = Color.WHITE
+            stroke.strokeWidth = r * 0.16f
+            val path = Path().apply {
+                moveTo(cx - r * 0.45f, cy + r * 0.02f)
+                lineTo(cx - r * 0.14f, cy + r * 0.36f)
+                lineTo(cx + r * 0.5f, cy - r * 0.38f)
+            }
+            canvas.drawPath(path, stroke)
+        } else {
+            paint.color = Color.parseColor("#E3EEFD")
+            canvas.drawRoundRect(
+                RectF(0f, 0f, width.toFloat(), height.toFloat()), r * 0.55f, r * 0.55f, paint
+            )
+            val icon = IconView(context, IconView.Kind.KEYBOARD, Color.parseColor("#0B63E5"))
+            icon.layout(0, 0, width, height)
+            canvas.save()
+            canvas.scale(0.72f, 0.72f, cx, cy)
+            icon.draw(canvas)
+            canvas.restore()
+        }
+    }
+}
+
+/**
+ * App icon tile: blue rounded square, white simplified Bangladesh map
+ * silhouette (own polygon, approximate) above a white keyboard glyph.
+ */
+private class AppIconView(context: Context) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        paint.shader = LinearGradient(
+            0f, 0f, w, h,
+            Color.parseColor("#1B7BF2"), Color.parseColor("#0B4FD6"),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRoundRect(RectF(0f, 0f, w, h), w * 0.26f, w * 0.26f, paint)
+        paint.shader = null
+        // Simplified Bangladesh silhouette (own approximate polygon).
+        val mapPts = listOf(
+            0.44f to 0.10f, 0.53f to 0.07f, 0.58f to 0.15f, 0.67f to 0.17f,
+            0.71f to 0.27f, 0.65f to 0.35f, 0.69f to 0.43f, 0.61f to 0.50f,
+            0.56f to 0.44f, 0.51f to 0.53f, 0.45f to 0.46f, 0.39f to 0.50f,
+            0.35f to 0.41f, 0.29f to 0.37f, 0.33f to 0.28f, 0.29f to 0.20f,
+            0.37f to 0.16f
+        )
+        val map = Path()
+        mapPts.forEachIndexed { i, (px, py) ->
+            if (i == 0) map.moveTo(px * w, py * h) else map.lineTo(px * w, py * h)
+        }
+        map.close()
+        paint.color = Color.WHITE
+        canvas.drawPath(map, paint)
+        // Keyboard glyph.
+        val kb = RectF(w * 0.16f, h * 0.58f, w * 0.84f, h * 0.86f)
+        canvas.drawRoundRect(kb, w * 0.07f, w * 0.07f, paint)
+        paint.color = Color.parseColor("#0B63E5")
+        for (row in 0..1) for (col in 0..4) {
+            val left = w * (0.225f + col * 0.125f)
+            val top = h * (0.635f + row * 0.115f)
+            canvas.drawRoundRect(
+                RectF(left, top, left + w * 0.085f, top + h * 0.075f),
+                w * 0.02f, w * 0.02f, paint
+            )
+        }
+    }
+}
+
+/**
+ * Light blue gradient background with soft wave shapes and a subtle
+ * own-drawn Jatiyo Sriti Soudho (National Martyrs' Memorial) silhouette
+ * at the bottom-right, behind the scrolling cards.
+ */
+private class BackgroundView(context: Context) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        paint.shader = LinearGradient(
+            0f, 0f, 0f, h,
+            Color.parseColor("#EAF2FE"), Color.parseColor("#D6E6FC"),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w, h, paint)
+        paint.shader = null
+
+        // Soft wave, top-right.
+        paint.color = Color.argb(90, 120, 175, 250)
+        var path = Path().apply {
+            moveTo(w * 0.45f, 0f)
+            cubicTo(w * 0.75f, h * 0.02f, w * 0.72f, h * 0.16f, w, h * 0.20f)
+            lineTo(w, 0f)
+            close()
+        }
+        canvas.drawPath(path, paint)
+        paint.color = Color.argb(60, 90, 155, 245)
+        path = Path().apply {
+            moveTo(w * 0.62f, 0f)
+            cubicTo(w * 0.85f, h * 0.03f, w * 0.85f, h * 0.12f, w, h * 0.15f)
+            lineTo(w, 0f)
+            close()
+        }
+        canvas.drawPath(path, paint)
+
+        // Soft waves, bottom.
+        paint.color = Color.argb(70, 130, 180, 248)
+        path = Path().apply {
+            moveTo(0f, h * 0.94f)
+            cubicTo(w * 0.30f, h * 0.88f, w * 0.55f, h * 0.99f, w, h * 0.93f)
+            lineTo(w, h)
+            lineTo(0f, h)
+            close()
+        }
+        canvas.drawPath(path, paint)
+        paint.color = Color.argb(50, 100, 160, 240)
+        path = Path().apply {
+            moveTo(0f, h * 0.97f)
+            cubicTo(w * 0.35f, h * 0.92f, w * 0.65f, h * 1.0f, w, h * 0.96f)
+            lineTo(w, h)
+            lineTo(0f, h)
+            close()
+        }
+        canvas.drawPath(path, paint)
+
+        drawSoudho(canvas, w, h)
+    }
+
+    /** Triangular fins converging to one apex — simplified silhouette. */
+    private fun drawSoudho(canvas: Canvas, w: Float, h: Float) {
+        val baseY = h * 0.985f
+        val apexX = w * 0.86f
+        val apexY = h - h * 0.16f
+        val halfBase = w * 0.16f
+        paint.color = Color.argb(110, 90, 150, 235)
+        // Ground mound.
+        canvas.drawOval(
+            RectF(apexX - halfBase * 1.5f, baseY - h * 0.012f,
+                apexX + halfBase * 1.5f, baseY + h * 0.02f), paint
+        )
+        // Fins: thin triangles from spread-out base points to the apex.
+        val fins = 7
+        for (i in 0 until fins) {
+            val t = i.toFloat() / (fins - 1)
+            val bx = apexX - halfBase + 2f * halfBase * t
+            val finW = halfBase * 0.10f
+            val path = Path().apply {
+                moveTo(bx - finW, baseY)
+                lineTo(apexX, apexY)
+                lineTo(bx + finW, baseY)
+                close()
+            }
+            canvas.drawPath(path, paint)
+        }
+        // Small tree blobs at the sides.
+        paint.color = Color.argb(80, 90, 150, 235)
+        canvas.drawCircle(apexX - halfBase * 1.35f, baseY - h * 0.018f, w * 0.035f, paint)
+        canvas.drawCircle(apexX + halfBase * 1.30f, baseY - h * 0.014f, w * 0.028f, paint)
     }
 }
