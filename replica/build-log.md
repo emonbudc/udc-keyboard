@@ -131,3 +131,4 @@ Owner mockup (local only, `replica/screens/reference-keyboard-design.png`, push 
 - Keyboard height: app-এ slider 85%–120% (default 100%), key row height-এ প্রয়োগ হয়, panel/emoji panel-এর height-ও একই মাপে (লাফ নেই), সংরক্ষিত থাকে। Portrait/landscape আলাদা height এখনো নয় — একটাই slider।
 - versionCode 9, versionName 0.6.0।
 - Device test: owner-এর ফোনে বাকি (design মিল, voice বাংলা/English, permission flow, theme, height)।
+- Actions run 51993263350 — success (commit ebf85c1)। APK 1285359 bytes, sha256 b671e7973391255c9082ac1de4fb98001458a1f7647c1cac7dccb1e25ca74e25।
