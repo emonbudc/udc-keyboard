@@ -1,0 +1,27 @@
+feature,area,priority,original,clone,notes
+Onboarding enable + set default IME,Setup,must,yes,no,Inferred from Android IME setup guides; not device-verified
+Bangla phonetic keyboard (Avro-style),Typing,must,yes,no,Play feature 1
+English QWERTY with quick Bangla/English switch,Typing,must,yes,no,Spacebar swipe per official site + guides
+National (Jatiyo) layout,Typing,must,yes,no,Play feature 2
+Probhat layout,Typing,should,yes,no,Play feature 2
+Word suggestion while composing,Suggestion,must,yes,no,Inferred from phonetic + prediction claims
+Next word suggestion,Suggestion,should,yes,no,Play feature 6
+Emoji in suggestions,Suggestion,could,yes,no,Play feature 7
+Full emoji panel,Emoji,should,yes,no,Play feature 3
+Continuous voice typing,Voice,should,yes,no,Play feature 4; needs mic+internet permission
+Themes + theme store,Theme,should,yes,no,Play feature 5; catalogue itself skip (their assets)
+Theme builder (custom/photo theme),Theme,could,yes,no,Official site; own implementation only
+Number pad,Typing,could,yes,no,Play feature 8
+Number row small/large extra row,Typing,should,yes,no,Play feature 9
+Clipboard recent copied texts,Clipboard,should,yes,no,Play feature 10
+Quick text editing options,Editing,should,yes,no,Play feature 11
+Arabic language add-on,Language,could,yes,no,Play feature 12
+Chakma language add-on,Language,could,yes,no,Play feature 12
+Cursor move by holding/dragging space key,Editing,should,yes,no,Play feature 13
+Keyboard height portrait/landscape separate,Settings,should,yes,no,Play feature 14
+Contact-name suggestions (toggleable),Suggestion,could,yes,no,Play permission explanation
+User dictionary learned words,Suggestion,should,yes,no,Play permission explanation
+GIF panel,Emoji,could,unknown,no,Third-party claim only; not in Play feature list - unverified
+Ridmik brand/logo/theme assets,Brand,could,yes,skip,Their IP - clean-room exclusion
+Their dictionary/prediction data,Data,could,yes,skip,Proprietary data - build own wordlist
+Install base / brand trust,Market,could,yes,skip,Cannot clone network/brand
