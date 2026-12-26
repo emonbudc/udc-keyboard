@@ -11,3 +11,6 @@ captures/
 *.keystore
 *.jks
 keystore.properties
+
+# Owner-supplied reference screenshots: local only, never push to public repo
+replica/screens/

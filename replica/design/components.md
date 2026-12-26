@@ -4,7 +4,16 @@
 - **Token:** `tokens.json` — সব রঙ/মাপ শুধু token থেকে, component-এ raw মান নয়
 - **Contrast:** 9/9 pair WCAG AA পাস (contrast.py দিয়ে যাচাই, 2026-12-26)
 - **ভিত্তি:** Repdoc navy brand `#0B1424`, Anek Bangla, light mode default, Material Icons, UI-তে emoji নয় (emoji panel-এর ভেতরের emoji content ব্যতিক্রম)
-- **সতর্কতা:** recon-এ device screenshot ছিল না, তাই মাপগুলো screenshot থেকে মাপা নয় — keyboard-এর প্রচলিত মাপ ও owner preview অনুমোদনই ভিত্তি। Preview-এর সঙ্গে build মিলতে হবে; না মিললে থেমে owner-কে জিজ্ঞেস করতে হবে।
+- **Reference screenshot:** owner 2026-12-26 দুটো screenshot পাঠিয়েছেন (English caps + phonetic lowercase, dark theme) — local `replica/screens/`-এ, public repo-তে push হবে না। কাঠামো সেখান থেকে বোঝা, রঙ/আইকন নিজের।
+
+## Reference থেকে দেখা কাঠামো (owner screenshot, 2026-12-26)
+
+- উপরে toolbar সারি: বাঁয়ে layout/translate icon, তারপর emoji, theme/store, clipboard, text-edit, number pad, আরও option (…), ডানে mic। Suggestion থাকলে toolbar-এর জায়গায় suggestion শব্দ (বাংলা candidate) + mic থাকে।
+- Key-এর কোণায় ছোট hint: প্রথম সারিতে সংখ্যা (Q=1 … P=0), দ্বিতীয় সারিতে চিহ্ন (@ # & * - ! ? ( )), তৃতীয় সারিতে " ' : / — long-press-এ ওই hint-এর অক্ষর।
+- Shift ও backspace চওড়া, গাঢ় function রঙ; caps on হলে shift ভরা (filled), off হলে outline।
+- নিচের সারি: `?123`, emoji, comma (long-press hint …), spacebar, period, enter। Bangla mode-এ period key-তে দাঁড়ি (।)।
+- Spacebar-এ দুই পাশে তীর (◀ ▶) আর মাঝে layout নাম — English mode-এ "English", phonetic mode-এ "অভ্র"। Swipe-এ layout বদলের ইঙ্গিত এটাই।
+- Key লম্বাটে (height > width), কোণা হালকা গোল, gap সরু।
 
 ## Keyboard surface (S02–S07)
 
