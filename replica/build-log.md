@@ -69,3 +69,4 @@ Owner অনুমোদন: clipboard + quick-edit + number row। সঙ্গ
 - Owner addition: ?123 symbol layer-এ ৎ-এর জায়গায় ? main key (আগে symbol layer-এ ? ছিলই না), ৎ long-press-এ (corner hint-এ দেখা যায়) — হারায়নি।
 - Owner addition: n long-press অভ্রতে ঃ (বিসর্গ U+0983), English layout-এ : (colon) — corner hint-ও mode অনুযায়ী বদলায়।
 - Owner fix: অভ্রতে `ingreji` লিখলে parser ভুল করে ইং্রেজি দিত, ঠিক হলো ইংরেজি। নিজের roman->Bangla override map (parser-এর আগে check হয়, তাই composing/suggestion/space-commit সব জায়গায় ঠিক রূপ) — `ingreji` → ইংরেজি, `ingrejite` → ইংরেজিতে। Map বাড়ানো যাবে, owner জানালে যোগ হবে। Dictionary-তে ইংরেজি আগেই ছিল (bangla_words.txt line 166 যাচাই করা)।
+- Actions run 51991115529 — success (commit 90f4d1f; আগের run 51990714056 ও 51990976388-ও success ছিল owner addition-গুলোর আগে/মাঝে)। APK 1243995 bytes, sha256 e92f8eff677aa9720264f1ba5d8478a38d250bbb9f00caef7310ce8b64196840।
