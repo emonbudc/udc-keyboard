@@ -66,3 +66,5 @@ Owner অনুমোদন: clipboard + quick-edit + number row। সঙ্গ
 - DB version 2: `user_bigrams` + `clipboard_items` table যোগ, learned words অক্ষত থাকে (migration CREATE TABLE IF NOT EXISTS)।
 - versionCode 5, versionName 0.4.0।
 - Device test: owner-এর ফোনে বাকি।
+- Owner addition: ?123 symbol layer-এ ৎ-এর জায়গায় ? main key (আগে symbol layer-এ ? ছিলই না), ৎ long-press-এ (corner hint-এ দেখা যায়) — হারায়নি।
+- Owner addition: n long-press অভ্রতে ঃ (বিসর্গ U+0983), English layout-এ : (colon) — corner hint-ও mode অনুযায়ী বদলায়।

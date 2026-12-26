@@ -226,7 +226,10 @@ class KeyboardView(context: Context) : View(context) {
             row("qwertyuiop", listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")),
             row("asdfghjkl", listOf("@", "#", "&", "*", "-", "!", "?", "(", ")")),
             listOf(Key("⇧", type = KeyType.SHIFT, weight = 1.5f)) +
-                row("zxcvbnm", listOf("\"", "", "", "", "'", ":", "/")) +
+                // n long-press: Avro gives ঃ (visarga U+0983), English
+                // keeps : (colon) — owner instruction, hint matches.
+                row("zxcvbnm", listOf("\"", "", "", "", "'",
+                    if (mode == LayoutMode.PHONETIC) "ঃ" else ":", "/")) +
                 listOf(Key("⌫", type = KeyType.BACKSPACE, weight = 1.5f)),
             bottomRow()
         )
@@ -302,7 +305,10 @@ class KeyboardView(context: Context) : View(context) {
             row(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")),
             row(listOf("@", "#", "৳", "%", "&", "-", "+", "(", ")", "ঞ")),
             listOf(Key("=/<", type = KeyType.CHAR, weight = 1.5f, output = "=")) +
-                row(listOf("*", "\"", "'", ":", ";", "!", "ৎ")) +
+                row(listOf("*", "\"", "'", ":", ";", "!")) +
+                // Owner instruction: ? is the main key here (the symbol
+                // layer had no ? at all); ৎ stays on long-press.
+                listOf(Key("?", hint = "ৎ", output = "?")) +
                 listOf(Key("⌫", type = KeyType.BACKSPACE, weight = 1.5f)),
             bottomRow(symbolMode = true)
         )
