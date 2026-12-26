@@ -15,3 +15,27 @@ Neither the name of the copyright holder nor the names of its contributors
 are used to endorse or promote UDC Keyboard.
 
 Any modifications made in this repo will be noted here.
+
+## Bangla dictionary wordlist
+
+- Source: https://codeberg.org/Helium314/aosp-dictionaries
+  (`wordlists/main_bn.combined`, Bangla main wordlist, 147,962 entries;
+  dictionary header: "Bangla dictionary by Md. Rifat Hasan Jihan")
+- Upstream source lists: Leipzig Corpora Collection
+  (https://wortschatz.uni-leipzig.de/en/download), proofread and corrected
+  by the aosp-dictionaries contributors
+  (see `wordlists/main_bn.source` in that repository)
+- Licence: Creative Commons Attribution 4.0 International (CC BY 4.0) —
+  https://creativecommons.org/licenses/by/4.0/
+- Location in this repo: `app/src/main/assets/bangla_words.txt`
+- Changes made: extracted the 25,000 most frequent words (Bangla script
+  only, at least two characters) as a plain frequency-ordered word list
+  for the suggestion strip. Bigram/next-word data from the source file is
+  not included in this version.
+
+## Keyboard layout standards (factual key positions)
+
+- Jatiyo: Bangladesh national standard BDS 1738 (Bangladesh Computer
+  Council specification), as published in xkeyboard-config `symbols/bd`.
+- Probhat: standard Probhat key positions as published in
+  xkeyboard-config `bd(probhat)` / `in(ben_probhat)`.

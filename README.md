@@ -6,7 +6,7 @@ Built with original code and design. The phonetic engine uses the open-source **
 
 ## Status
 
-v0.3.0: onboarding and settings (including Advanced: key popup, vibration, sound, long-press and space-cursor delays, show typed word, voice engine choice), Avro phonetic with suggestion strip (learned words + own common-word list), Jatiyo (National, BDS 1738), Probhat and English layouts with a layout picker, spacebar swipe to cycle enabled layouts, spacebar hold-drag cursor movement, key popup, symbol layer, simple emoji panel, light theme by default with a dark-navy option. Planning documents live in `replica/`.
+v0.3.0: onboarding and settings (including Advanced: key popup, vibration, sound, long-press and space-cursor delays, show typed word, voice engine choice), Avro phonetic with suggestion strip (learned words + 25,000-word Bangla dictionary, CC BY 4.0 — see `THIRD_PARTY_NOTICES.md`), Jatiyo (National, BDS 1738), Probhat and English layouts with a layout picker, spacebar swipe to cycle enabled layouts, spacebar hold-drag cursor movement, key popup, symbol layer, simple emoji panel, light theme by default with a dark-navy option. Planning documents live in `replica/`.
 
 ## Build
 

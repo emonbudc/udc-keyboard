@@ -4,7 +4,7 @@ Bangla phonetic keyboard (Avro-style),Typing,must,yes,partial,v0.1.0 slice via R
 English QWERTY with quick Bangla/English switch,Typing,must,yes,partial,v0.3.0: spacebar swipe cycles enabled layouts Avro/Jatiyo/Probhat/English; device test pending
 National (Jatiyo) layout,Typing,must,yes,partial,"v0.2.0: BDS 1738 keymap (xkb bd + chart cross-check), shift layer, auto vowel forming; device test pending"
 Probhat layout,Typing,should,yes,partial,"v0.3.0: xkb bd(probhat)/in(ben_probhat) + KeysLingo chart cross-check, 12/9/9 mobile rows, default off in picker; device test pending"
-Word suggestion while composing,Suggestion,must,yes,partial,"v0.3.0: strip shows parser conversion + learned words + own 370-word common list, tap commits; device test pending"
+Word suggestion while composing,Suggestion,must,yes,partial,"v0.3.0: strip shows parser conversion + learned words + 25k Bangla dictionary (CC BY 4.0, Leipzig via aosp-dictionaries) + own 370-word list, tap commits; device test pending"
 Next word suggestion,Suggestion,should,yes,no,Play feature 6
 Emoji in suggestions,Suggestion,could,yes,no,Play feature 7
 Full emoji panel,Emoji,should,yes,partial,"v0.1.0 slice: small common-emoji grid only, no categories/recent"

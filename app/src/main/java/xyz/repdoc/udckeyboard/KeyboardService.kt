@@ -15,7 +15,8 @@ import net.hasnath.ridmikparser.RidmikParser
  *
  * Suggestions (phase 3): parser conversion first (or the typed Roman
  * first when "Show typed word" is on), then learned words matching the
- * typed Roman prefix, then own common-word list matching the converted
+ * typed Roman prefix, then the bundled Bangla dictionary (CC BY 4.0, see Credits)
+ * and own common-word list matching the converted
  * Bangla prefix. Next-word/bigram prediction is not in this phase.
  */
 class KeyboardService : InputMethodService(), KeyboardListener {
@@ -26,6 +27,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
     private val composing = StringBuilder()
 
     override fun onCreateInputView(): View {
+        DictionaryWords.load(this)
         val view = KeyboardView(this)
         view.listener = this
         keyboardView = view
@@ -72,6 +74,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         if (showTyped) list.add(roman)
         list.add(converted)
         list.addAll(learnedDb.matchesForPrefix(roman))
+        list.addAll(DictionaryWords.matchesForPrefix(converted))
         list.addAll(CommonWords.matchesForPrefix(converted))
         view.candidates = list.distinct().take(5)
     }

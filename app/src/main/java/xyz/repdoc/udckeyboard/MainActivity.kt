@@ -303,13 +303,39 @@ class MainActivity : Activity() {
             voiceEngines.indexOf(savedEngine).coerceAtLeast(0)
         ) { prefs.edit().putString(Prefs.KEY_VOICE_ENGINE, voiceEngines[it]).apply() }
 
-        body.addView(sectionTitle("About & licences"))
+        body.addView(sectionTitle("About"))
         body.addView(bodyText(
-            "UDC Keyboard v0.3.0 — offline; the only permission is vibration for keypress feedback. Your typing never leaves the phone.\n\n" +
-                "Phonetic engine: Ridmik Parser, Copyright (c) 2012 Shamim Hasnath, " +
-                "used under the BSD-3-Clause licence.\n\n" +
-                "Jatiyo follows the Bangladesh national standard (BDS 1738); Probhat follows the standard Probhat key positions (xkeyboard-config)."
+            "UDC Keyboard v0.3.0 — offline; the only permission is vibration for keypress feedback. Your typing never leaves the phone."
         ))
+
+        // Dedicated Credits section (owner instruction): every third-party
+        // component with its licence. Add new entries to this list.
+        body.addView(sectionTitle("Credits"))
+        val credits = listOf(
+            "Ridmik Parser — phonetic (Roman to Bangla) engine. " +
+                "Copyright (c) 2012 Shamim Hasnath. " +
+                "Licence: BSD-3-Clause. Source: github.com/sha256/Ridmik-Parser",
+            "Bangla dictionary wordlist — top 25,000 words used for suggestions, " +
+                "from the Bangla main wordlist in Helium314/aosp-dictionaries " +
+                "(dictionary by Md. Rifat Hasan Jihan), based on word lists from " +
+                "the Leipzig Corpora Collection (wortschatz.uni-leipzig.de), " +
+                "proofread and corrected by the aosp-dictionaries contributors. " +
+                "Licence: Creative Commons Attribution 4.0 International (CC BY 4.0), " +
+                "creativecommons.org/licenses/by/4.0 — changes made: extracted the " +
+                "25,000 most frequent words as a plain word list.",
+            "Jatiyo layout — key positions follow the Bangladesh national " +
+                "standard (BDS 1738, Bangladesh Computer Council specification), " +
+                "as published in xkeyboard-config.",
+            "Probhat layout — key positions follow the standard Probhat layout " +
+                "as published in xkeyboard-config (bd probhat variant).",
+            "Everything else — keyboard code, design, settings and the small " +
+                "built-in common-word list — is original to UDC Keyboard. " +
+                "No proprietary code, assets, logos or dictionary data from any " +
+                "other keyboard app are used."
+        )
+        credits.forEach { credit ->
+            body.addView(bodyText("•  $credit"))
+        }
 
         root.addView(ScrollView(this).apply { addView(body) })
         setContentView(root)
