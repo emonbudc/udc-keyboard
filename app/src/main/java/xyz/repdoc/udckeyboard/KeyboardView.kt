@@ -87,6 +87,15 @@ interface KeyboardListener {
  *   request, Ctrl+X/C/V pattern). Those keys have no corner-hint
  *   characters, so nothing is lost; the popup switches to the action
  *   name when the long-press fires.
+ * - Long-press any other character key (v0.6.2, owner request) opens a
+ *   variant popup above the key instead of inserting the corner symbol
+ *   at once: slide the finger to highlight a variant, release inserts
+ *   the highlighted one. The corner-hint symbol is highlighted by
+ *   default, so long-press + release without sliding inserts exactly
+ *   what it did before. Nothing is inserted while holding. Releasing
+ *   outside the popup still commits the nearest highlighted variant
+ *   (there is no slide-away cancel — the default is the old symbol,
+ *   so an accidental long-press behaves as it always did).
  *
  * Phase 4: toolbar icons (clipboard, quick-edit, settings gear) in the
  * strip — while composing, suggestions take the strip and only the
@@ -169,6 +178,17 @@ class KeyboardView(context: Context) : View(context) {
     private var pressed: PlacedKey? = null
     private var popup: PlacedKey? = null
     private var popupLabel: String? = null
+    // Long-press variant popup (v0.6.2): variants in a grid above the
+    // key, finger slide moves the highlight, release commits it.
+    private data class VariantPopup(
+        val variants: List<String>,
+        val rect: RectF,
+        val cols: Int,
+        val cellW: Float,
+        val cellH: Float,
+        var selected: Int = 0
+    )
+    private var variantPopup: VariantPopup? = null
     private var downX = 0f
     private var downY = 0f
     private var downTime = 0L
@@ -222,6 +242,7 @@ class KeyboardView(context: Context) : View(context) {
             else -> layoutName() + " layout"
         }
         shiftState = ShiftState.OFF
+        variantPopup = null
         mode = newMode
         if (newMode == LayoutMode.EMOJI) {
             // Open on Recent when there is any, else Smileys.
@@ -558,20 +579,15 @@ class KeyboardView(context: Context) : View(context) {
             }
         }
 
-        // Skin-tone variant bar (long-press a hand/person emoji).
+        // Skin-tone variant bar (long-press a hand/person emoji). Same
+        // popup card style as the key variant popup (v0.6.2).
         emojiVariants?.let { variants ->
             val cell = dp(48f)
             val barW = cell * variants.size
             val left = (width - barW) / 2f
             val top = gridBottom - cell - dp(8f)
             val rect = RectF(left, top, left + barW, top + cell)
-            paint.color = theme.keyBg
-            drawCard(canvas, rect, theme.keyBg, dp(14f))
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = dp(1.5f)
-            paint.color = theme.accent
-            canvas.drawRoundRect(rect, dp(12f), dp(12f), paint)
-            paint.style = Paint.Style.FILL
+            drawPopupCard(canvas, rect)
             textPaint.textSize = sp(25f)
             variants.forEachIndexed { i, emoji ->
                 val cx = left + cell * i + cell / 2f
@@ -998,6 +1014,107 @@ class KeyboardView(context: Context) : View(context) {
         )
         paint.color = color
         canvas.drawRoundRect(rect, radius, radius, paint)
+    }
+
+    /** Popup card shared by the key variant popup and emoji tone bar. */
+    private fun drawPopupCard(canvas: Canvas, rect: RectF) {
+        drawCard(canvas, rect, theme.keyBg, dp(14f))
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = dp(1.5f)
+        paint.color = theme.accent
+        canvas.drawRoundRect(rect, dp(14f), dp(14f), paint)
+        paint.style = Paint.Style.FILL
+    }
+
+    /**
+     * Long-press variant popup: grid of variant cells above the key,
+     * highlighted cell filled with the enter colour and white text.
+     * Own design language (white/dark key card, accent stroke) in every
+     * theme, including dark navy.
+     */
+    private fun drawVariantPopup(canvas: Canvas) {
+        val vp = variantPopup ?: return
+        drawPopupCard(canvas, vp.rect)
+        vp.variants.forEachIndexed { i, variant ->
+            val col = i % vp.cols
+            val row = i / vp.cols
+            val cellRect = RectF(
+                vp.rect.left + col * vp.cellW,
+                vp.rect.top + row * vp.cellH,
+                vp.rect.left + (col + 1) * vp.cellW,
+                vp.rect.top + (row + 1) * vp.cellH
+            )
+            val selected = i == vp.selected
+            if (selected) {
+                paint.color = theme.enterBg
+                canvas.drawRoundRect(
+                    RectF(cellRect.left + dp(3f), cellRect.top + dp(3f),
+                        cellRect.right - dp(3f), cellRect.bottom - dp(3f)),
+                    dp(11f), dp(11f), paint
+                )
+            }
+            if (variant == "।") {
+                drawDari(canvas, cellRect.centerX(), cellRect.centerY(),
+                    cellRect.height() * 0.42f,
+                    if (selected) Color.WHITE else theme.text)
+            } else {
+                textPaint.color = if (selected) Color.WHITE else theme.text
+                textPaint.textSize = if (variant.length <= 1) sp(22f) else sp(18f)
+                val ty = cellRect.centerY() -
+                    (textPaint.descent() + textPaint.ascent()) / 2f
+                canvas.drawText(displayLabel(variant), cellRect.centerX(), ty, textPaint)
+            }
+        }
+    }
+
+    /**
+     * Open the variant popup for [pk]. Cells are ~48dp and never below
+     * ~44dp: the column count shrinks on narrow screens so the popup
+     * always fits the keyboard width (320-1280dp), clamped at the edges.
+     * The popup sits above the key; for the top row it may overlay the
+     * strip — it is drawn last, above everything.
+     */
+    private fun openVariantPopup(pk: PlacedKey, variants: List<String>) {
+        val availW = width - dp(16f)
+        val maxCols = maxOf(1, (availW / dp(44f)).toInt())
+        val cols = minOf(variants.size, maxCols)
+        val cellW = minOf(dp(48f), availW / cols)
+        val cellH = dp(48f)
+        val rows = (variants.size + cols - 1) / cols
+        val w = cellW * cols
+        val h = cellH * rows
+        val left = (pk.rect.centerX() - w / 2f)
+            .coerceIn(dp(8f), maxOf(dp(8f), width - dp(8f) - w))
+        val top = (pk.rect.top - dp(6f) - h).coerceAtLeast(dp(2f))
+        variantPopup = VariantPopup(
+            variants, RectF(left, top, left + w, top + h), cols, cellW, cellH
+        )
+        popup = null
+        popupLabel = null
+        vibrate()
+        invalidate()
+    }
+
+    /**
+     * Move the variant highlight to the cell nearest the finger.
+     * Coordinates are clamped to the grid, so sliding outside the popup
+     * keeps the nearest edge variant highlighted (release then commits
+     * it). A small dead zone around the touch-down point keeps the
+     * default highlight until the finger really slides — important
+     * when the popup overlaps the pressed key on the top row.
+     */
+    private fun updateVariantHighlight(x: Float, y: Float) {
+        val vp = variantPopup ?: return
+        if (abs(x - downX) < dp(10f) && abs(y - downY) < dp(10f)) return
+        val col = ((x - vp.rect.left) / vp.cellW).toInt().coerceIn(0, vp.cols - 1)
+        val rows = (vp.variants.size + vp.cols - 1) / vp.cols
+        val row = ((y - vp.rect.top) / vp.cellH).toInt().coerceIn(0, rows - 1)
+        val index = minOf(row * vp.cols + col, vp.variants.size - 1)
+        if (index != vp.selected) {
+            vp.selected = index
+            vibrate()
+            invalidate()
+        }
     }
 
     private fun drawBackground(canvas: Canvas) {
@@ -1517,24 +1634,32 @@ class KeyboardView(context: Context) : View(context) {
                 textPaint.isFakeBoldText = false
             }
         }
+
+        // Variant popup draws above keys and strip alike.
+        drawVariantPopup(canvas)
     }
 
     private fun keyAt(x: Float, y: Float): PlacedKey? =
         placed.firstOrNull { it.rect.contains(x, y) }
 
-    private fun keyFeedback() {
+    /** Vibration only (variant popup open / highlight change). */
+    private fun vibrate() {
         val p = prefs()
-        if (p.getBoolean(Prefs.KEY_VIBRATION_ON, true)) {
-            val ms = p.getInt(Prefs.KEY_VIBRATION_MS, 15).toLong()
-            val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-            if (vibrator != null && ms > 0) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vibrator.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
-                } else {
-                    @Suppress("DEPRECATION") vibrator.vibrate(ms)
-                }
+        if (!p.getBoolean(Prefs.KEY_VIBRATION_ON, true)) return
+        val ms = p.getInt(Prefs.KEY_VIBRATION_MS, 15).toLong()
+        val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        if (vibrator != null && ms > 0) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION") vibrator.vibrate(ms)
             }
         }
+    }
+
+    private fun keyFeedback() {
+        val p = prefs()
+        vibrate()
         if (p.getBoolean(Prefs.KEY_SOUND_ON, false)) {
             val volume = p.getFloat(Prefs.KEY_SOUND_VOLUME, 0.6f)
             val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -1790,9 +1915,18 @@ class KeyboardView(context: Context) : View(context) {
                                         listener?.onEditAction(edit.first)
                                         invalidate()
                                     }
-                                    pk.key.hint.isNotEmpty() -> {
-                                        longPressFired = true
-                                        listener?.onChar(pk.key.hint)
+                                    else -> {
+                                        // v0.6.2: open the variant popup
+                                        // instead of inserting the corner
+                                        // symbol at once. Default highlight
+                                        // is that same symbol; nothing is
+                                        // inserted until release.
+                                        val variants = KeyVariants.forKey(
+                                            pk.key, mode, shiftOn)
+                                        if (variants.isNotEmpty()) {
+                                            longPressFired = true
+                                            openVariantPopup(pk, variants)
+                                        }
                                     }
                                 }
                             }
@@ -1805,6 +1939,10 @@ class KeyboardView(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (variantPopup != null) {
+                    updateVariantHighlight(event.x, event.y)
+                    return true
+                }
                 if (pressed != null && pressed!!.key.type != KeyType.SPACE &&
                     (abs(event.x - downX) > dp(28f) || abs(event.y - downY) > dp(28f))
                 ) {
@@ -1851,6 +1989,19 @@ class KeyboardView(context: Context) : View(context) {
                 tooltipRunnable = null
                 pressedRect = null
                 hidePopupDelayed()
+                // Variant popup: release commits the highlighted variant
+                // (nearest cell if the finger slid outside). onChar in
+                // the service finishes any composing word first, and an
+                // accented Latin variant commits as a Latin character,
+                // never as phonetic input.
+                variantPopup?.let { vp ->
+                    variantPopup = null
+                    pressed = null
+                    cursorMode = false
+                    invalidate()
+                    listener?.onChar(vp.variants[vp.selected])
+                    return true
+                }
                 val pk = pressed
                 pressed = null
                 val wasCursorMode = cursorMode
@@ -1901,6 +2052,7 @@ class KeyboardView(context: Context) : View(context) {
                 pressedRect = null
                 popup = null
                 popupLabel = null
+                variantPopup = null
                 pressed = null
                 cursorMode = false
                 invalidate()
@@ -1917,6 +2069,7 @@ class KeyboardView(context: Context) : View(context) {
         panelLongPressRunnable?.let { handler.removeCallbacks(it) }
         tooltipRunnable?.let { handler.removeCallbacks(it) }
         emojiLongPressRunnable?.let { handler.removeCallbacks(it) }
+        variantPopup = null
         super.onDetachedFromWindow()
     }
 }

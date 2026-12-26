@@ -25,3 +25,4 @@ GIF panel,Emoji,could,unknown,no,Third-party claim only; not in Play feature lis
 Ridmik brand/logo/theme assets,Brand,could,yes,skip,Their IP - clean-room exclusion
 Their dictionary/prediction data,Data,could,yes,skip,Proprietary data - build own wordlist
 Install base / brand trust,Market,could,yes,skip,Cannot clone network/brand
+Long-press variant popup,Typing,should,yes,partial,"v0.6.2: hold key opens variant grid above it, slide highlights, release inserts; corner-hint symbol is default highlight (no-slide release = old behaviour); accented Latin, digit superscript/fraction, symbol/currency/math variants, related Bangla letters in Jatiyo/Probhat; x/c/v edit actions unchanged; device test pending"
