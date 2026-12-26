@@ -70,3 +70,16 @@ Owner অনুমোদন: clipboard + quick-edit + number row। সঙ্গ
 - Owner addition: n long-press অভ্রতে ঃ (বিসর্গ U+0983), English layout-এ : (colon) — corner hint-ও mode অনুযায়ী বদলায়।
 - Owner fix: অভ্রতে `ingreji` লিখলে parser ভুল করে ইং্রেজি দিত, ঠিক হলো ইংরেজি। নিজের roman->Bangla override map (parser-এর আগে check হয়, তাই composing/suggestion/space-commit সব জায়গায় ঠিক রূপ) — `ingreji` → ইংরেজি, `ingrejite` → ইংরেজিতে। Map বাড়ানো যাবে, owner জানালে যোগ হবে। Dictionary-তে ইংরেজি আগেই ছিল (bangla_words.txt line 166 যাচাই করা)।
 - Actions run 51991115529 — success (commit 90f4d1f; আগের run 51990714056 ও 51990976388-ও success ছিল owner addition-গুলোর আগে/মাঝে)। APK 1243995 bytes, sha256 e92f8eff677aa9720264f1ba5d8478a38d250bbb9f00caef7310ce8b64196840।
+
+## v0.4.1 — ?123 number/symbol layer rearranged (owner reference), 2026-12-27
+
+Owner reference screenshot (local only, `replica/screens/`, push হয়নি) অনুযায়ী number layout এরকম হবে — শুধু functional key arrangement নেওয়া হয়েছে, রঙ/theme নিজের (light default, dark-navy option আগের মতোই)।
+
+- Row 1 (digits): বাংলা layout-এ (অভ্র/জাতীয়/প্রভাত) main ১ ২ ৩ ৪ ৫ ৬ ৭ ৮ ৯ ০, corner hint 1–0, long-press-এ Latin অঙ্ক; English layout-এ main 1–0, hint ১–০, long-press-এ বাংলা অঙ্ক। Number row-এর একই logic (`numberRow()`)।
+- Row 2: @ # ৳ % & * - + ( ) — long-press: ৳→$, *→★, -→_, (→<, )→> (corner hint-এ দেখা যায়)।
+- Row 3: চওড়া "=\<" key (tap =, long-press \; < পাওয়া যাবে ( long-press-এ), তারপর ! " ' : ; / ? আর চওড়া backspace।
+- Bottom row আগেরটাই: ABC toggle, emoji, comma, spacebar-এ layout নাম, বাংলা layout-এ দাঁড়ি (।) / English-এ ., enter। Reference-এ দুই mode-এই . key — এখানে বাংলা mode-এ দাঁড়ি রাখা হয়েছে (আগের সিদ্ধান্ত), এটাই একমাত্র পার্থক্য।
+- ৎ এখন : long-press-এ (v0.4.0-র ? long-press বাতিল, ? এখন plain key); ঞ ; long-press-এ — কোনোটাই হারায়নি।
+- Layout math simulation: সব row (10/10/9-wide/bottom) 320/360/393/412/800/1280dp width-এ দুই পাশে সমান 4dp padding-এ fit — cut-off নেই।
+- versionCode 6, versionName 0.4.1।
+- Device test: owner-এর ফোনে বাকি।

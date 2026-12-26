@@ -299,16 +299,28 @@ class KeyboardView(context: Context) : View(context) {
         return listOf(top, rows[1], bottom, bottomRow())
     }
 
+    /**
+     * ?123 layer (v0.4.1, owner-specified arrangement from his reference
+     * screenshots; own colours, only the functional key order follows):
+     * row 1 digits in the layout's script with the other script as corner
+     * hint / long-press (same logic as numberRow()); row 2 @ # ৳ % & * - +
+     * ( ) with $ ★ _ < > on long-press; row 3 wide "=\<" (tap =, long-press
+     * \; < is on ( long-press), then ! " ' : ; / ? and wide backspace.
+     * ৎ is on : long-press (supersedes v0.4.0's ? long-press; ? is plain),
+     * ঞ is on ; long-press so neither is lost.
+     */
     private fun symbolRows(): List<List<Key>> {
-        fun row(items: List<String>): List<Key> = items.map { Key(it) }
+        fun k(label: String, hint: String = "") = Key(label, hint = hint, output = label)
         return listOf(
-            row(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")),
-            row(listOf("@", "#", "৳", "%", "&", "-", "+", "(", ")", "ঞ")),
-            listOf(Key("=/<", type = KeyType.CHAR, weight = 1.5f, output = "=")) +
-                row(listOf("*", "\"", "'", ":", ";", "!")) +
-                // Owner instruction: ? is the main key here (the symbol
-                // layer had no ? at all); ৎ stays on long-press.
-                listOf(Key("?", hint = "ৎ", output = "?")) +
+            numberRow(),
+            listOf(
+                k("@"), k("#"), k("৳", "$"), k("%"), k("&"),
+                k("*", "★"), k("-", "_"), k("+"), k("(", "<"), k(")", ">")
+            ),
+            listOf(Key("=\\<", hint = "\\", type = KeyType.CHAR, weight = 1.5f, output = "=")) +
+                listOf(
+                    k("!"), k("\""), k("'"), k(":", "ৎ"), k(";", "ঞ"), k("/"), k("?")
+                ) +
                 listOf(Key("⌫", type = KeyType.BACKSPACE, weight = 1.5f)),
             bottomRow(symbolMode = true)
         )
