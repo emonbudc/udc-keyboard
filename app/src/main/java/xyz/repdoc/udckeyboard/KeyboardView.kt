@@ -19,6 +19,15 @@ enum class LayoutMode { PHONETIC, JATIYO, PROBHAT, ENGLISH, SYMBOLS, EMOJI }
 
 enum class KeyType { CHAR, SHIFT, BACKSPACE, SPACE, ENTER, SYMBOL_TOGGLE, EMOJI_TOGGLE, COMMA, PERIOD }
 
+/** Panels that replace the key area (phase 4). */
+enum class Panel { NONE, CLIPBOARD, QUICK_EDIT }
+
+/** Editing actions from the quick-edit panel and x/c/v long-press. */
+enum class EditAction {
+    LEFT, RIGHT, UP, DOWN, HOME, END,
+    SELECT_WORD, SELECT_ALL, CUT, COPY, PASTE, DELETE_WORD
+}
+
 data class Key(
     val label: String,
     val hint: String = "",
@@ -37,6 +46,12 @@ interface KeyboardListener {
     fun onCandidateTap(text: String)
     fun onCursorMove(steps: Int)
     fun onOpenSettings()
+    fun onRequestClipboard()
+    fun onClipboardPaste(item: ClipboardItem)
+    fun onClipboardDelete(item: ClipboardItem)
+    fun onClipboardPin(item: ClipboardItem)
+    fun onClipboardClear()
+    fun onEditAction(action: EditAction)
 }
 
 /**
@@ -44,7 +59,7 @@ interface KeyboardListener {
  * suggestion/toolbar strip on top, rows with corner hints, wide shift/backspace,
  * bottom row ?123 / emoji / comma / spacebar (◀ layout ▶) / period-dari / enter.
  *
- * Gestures (phase 3):
+ * Gestures:
  * - Quick spacebar swipe (>48dp, released before the space-cursor delay)
  *   switches layout.
  * - Spacebar held past the space-cursor delay enters cursor mode; dragging
@@ -52,6 +67,17 @@ interface KeyboardListener {
  *   not insert a space.
  * - Key press shows an enlarged popup above the key; it stays for the
  *   popup dismiss delay after release.
+ * - Long-press x / c / v (letter layouts) = Cut / Copy / Paste (owner
+ *   request, Ctrl+X/C/V pattern). Those keys have no corner-hint
+ *   characters, so nothing is lost; the popup switches to the action
+ *   name when the long-press fires.
+ *
+ * Phase 4: toolbar icons (clipboard, quick-edit, settings gear) in the
+ * strip — while composing, suggestions take the strip and only the
+ * clipboard icon stays at the right edge. Clipboard and quick-edit
+ * panels replace the key area. Optional number row (settings, default
+ * off): Bangla digits in Bangla layouts, Latin digits in English;
+ * long-press a digit for the other script.
  */
 class KeyboardView(context: Context) : View(context) {
 
@@ -62,11 +88,22 @@ class KeyboardView(context: Context) : View(context) {
     var mode: LayoutMode = LayoutMode.PHONETIC
         private set
     private var previousMode: LayoutMode = LayoutMode.PHONETIC
-    var shiftOn: Boolean = false
+    /** Shift state: single tap = one-shot, double tap = caps lock. */
+    enum class ShiftState { OFF, ONE_SHOT, CAPS_LOCK }
+    var shiftState: ShiftState = ShiftState.OFF
+        private set
+    val shiftOn: Boolean get() = shiftState != ShiftState.OFF
+    private var lastShiftTapMs = 0L
+
+    /** Suggestion candidates; empty = toolbar strip. */
+    var candidates: List<String> = emptyList()
+        set(value) { field = value; invalidate() }
+
+    var panel: Panel = Panel.NONE
         private set
 
-    /** Suggestion candidates; empty = toolbar strip (layout name + gear). */
-    var candidates: List<String> = emptyList()
+    /** Clipboard entries shown in the clipboard panel (set by the service). */
+    var clipboardItems: List<ClipboardItem> = emptyList()
         set(value) { field = value; invalidate() }
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -77,10 +114,14 @@ class KeyboardView(context: Context) : View(context) {
     private var placed: List<PlacedKey> = emptyList()
     private var stripRect = RectF()
     private var candidateRects: List<Pair<String, RectF>> = emptyList()
+    private var clipboardIconRect = RectF()
+    private var editIconRect = RectF()
     private var gearRect = RectF()
     private var pressed: PlacedKey? = null
     private var popup: PlacedKey? = null
+    private var popupLabel: String? = null
     private var downX = 0f
+    private var downY = 0f
     private var downTime = 0L
     private var longPressFired = false
     private var cursorMode = false
@@ -88,6 +129,19 @@ class KeyboardView(context: Context) : View(context) {
     private var repeatRunnable: Runnable? = null
     private var cursorRunnable: Runnable? = null
     private var popupRunnable: Runnable? = null
+
+    // Panel touch state
+    private var clipScroll = 0f
+    private var panelDownY = 0f
+    private var panelScrollAtDown = 0f
+    private var panelMoved = false
+    private var panelLongPressRunnable: Runnable? = null
+    private data class ClipRow(val item: ClipboardItem, val rect: RectF,
+                               val pinRect: RectF, val deleteRect: RectF)
+    private var clipRows: List<ClipRow> = emptyList()
+    private var panelCloseRect = RectF()
+    private var panelClearRect = RectF()
+    private var quickButtons: List<Triple<EditAction, String, RectF>> = emptyList()
 
     private fun dp(v: Float): Float = v * resources.displayMetrics.density
     private fun sp(v: Float): Float = v * resources.displayMetrics.scaledDensity
@@ -99,7 +153,7 @@ class KeyboardView(context: Context) : View(context) {
         } else {
             previousMode = newMode
         }
-        shiftOn = false
+        shiftState = ShiftState.OFF
         mode = newMode
         requestLayout()
         invalidate()
@@ -108,8 +162,23 @@ class KeyboardView(context: Context) : View(context) {
     fun toggleEmojiPanel() =
         setMode(if (mode == LayoutMode.EMOJI) previousMode else LayoutMode.EMOJI)
 
+    /**
+     * Shift tap behaviour (owner clarification): single tap = one-shot
+     * (next character only, every layout); double tap within 300ms =
+     * caps lock (persistent shift layer — English caps and Bangla
+     * layout variants alike); single tap while caps lock is on turns
+     * it off. A slow second tap while one-shot is on also turns it off.
+     */
     fun toggleShift() {
-        shiftOn = !shiftOn
+        val now = System.currentTimeMillis()
+        shiftState = when {
+            shiftState == ShiftState.CAPS_LOCK -> ShiftState.OFF
+            shiftState == ShiftState.ONE_SHOT && now - lastShiftTapMs <= 300 ->
+                ShiftState.CAPS_LOCK
+            shiftState == ShiftState.ONE_SHOT -> ShiftState.OFF
+            else -> ShiftState.ONE_SHOT
+        }
+        lastShiftTapMs = now
         invalidate()
     }
 
@@ -121,6 +190,33 @@ class KeyboardView(context: Context) : View(context) {
         LayoutMode.JATIYO -> "জাতীয়"
         LayoutMode.PROBHAT -> "প্রভাত"
         else -> "English"
+    }
+
+    fun showPanel(newPanel: Panel) {
+        panel = newPanel
+        if (newPanel != Panel.NONE) candidates = emptyList()
+        if (newPanel == Panel.CLIPBOARD) clipScroll = 0f
+        invalidate()
+    }
+
+    fun closePanel() {
+        panel = Panel.NONE
+        invalidate()
+    }
+
+    /** Re-read settings that affect size (number row) and redraw. */
+    fun refreshFromSettings() {
+        requestLayout()
+        invalidate()
+    }
+
+    private fun numberRow(): List<Key> {
+        val banglaDigits = listOf("১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯", "০")
+        val latinDigits = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
+        val bangla = baseMode() != LayoutMode.ENGLISH
+        val main = if (bangla) banglaDigits else latinDigits
+        val other = if (bangla) latinDigits else banglaDigits
+        return main.mapIndexed { i, d -> Key(d, hint = other[i], output = d) }
     }
 
     private fun letterRows(): List<List<Key>> {
@@ -237,12 +333,18 @@ class KeyboardView(context: Context) : View(context) {
         )
     }
 
-    private fun rows(): List<List<Key>> = when (mode) {
-        LayoutMode.PHONETIC, LayoutMode.ENGLISH -> letterRows()
-        LayoutMode.JATIYO -> jatiyoRows()
-        LayoutMode.PROBHAT -> probhatRows()
-        LayoutMode.SYMBOLS -> symbolRows()
-        LayoutMode.EMOJI -> emojiRows()
+    private fun rows(): List<List<Key>> {
+        val base = when (mode) {
+            LayoutMode.PHONETIC, LayoutMode.ENGLISH -> letterRows()
+            LayoutMode.JATIYO -> jatiyoRows()
+            LayoutMode.PROBHAT -> probhatRows()
+            LayoutMode.SYMBOLS -> symbolRows()
+            LayoutMode.EMOJI -> emojiRows()
+        }
+        val numberRowOn = prefs().getBoolean(Prefs.KEY_NUMBER_ROW, false)
+        return if (numberRowOn && mode != LayoutMode.SYMBOLS && mode != LayoutMode.EMOJI) {
+            listOf(numberRow()) + base
+        } else base
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -262,11 +364,17 @@ class KeyboardView(context: Context) : View(context) {
         val gap = dp(4f)
         val stripH = dp(44f)
         stripRect = RectF(0f, 0f, width.toFloat(), stripH)
-        gearRect = RectF(width - dp(52f), 0f, width.toFloat(), stripH)
-        // Candidate cells share the strip equally (max 5 shown).
+        // Toolbar icons on the right: clipboard, quick-edit, gear.
+        val iconW = dp(48f)
+        gearRect = RectF(width - iconW, 0f, width.toFloat(), stripH)
+        editIconRect = RectF(width - iconW * 2f, 0f, width - iconW, stripH)
+        clipboardIconRect = RectF(width - iconW * 3f, 0f, width - iconW * 2f, stripH)
+        // Candidate cells share the strip, keeping the clipboard icon at
+        // the right edge as the one toolbar affordance while composing.
         val shown = candidates.take(5)
         candidateRects = if (shown.isEmpty()) emptyList() else {
-            val cellW = width.toFloat() / shown.size
+            val availW = width.toFloat() - iconW
+            val cellW = availW / shown.size
             shown.mapIndexed { i, text ->
                 text to RectF(i * cellW, 0f, (i + 1) * cellW, stripH)
             }
@@ -279,6 +387,8 @@ class KeyboardView(context: Context) : View(context) {
         // stretches its unit so content + one gap of padding on each side
         // exactly fills the width. (v0.1.0 bug: 9-key rows got a wider
         // unit AND a half-unit offset, pushing keys off the right edge.)
+        // The optional number row is a plain 10-key row, so it follows
+        // the same math; Probhat's 12-key top row stretches like others.
         val unit10 = (width - gap * 11f) / 10f
         for (row in rows()) {
             val totalWeight = row.sumOf { it.weight.toDouble() }.toFloat()
@@ -296,6 +406,47 @@ class KeyboardView(context: Context) : View(context) {
             y += keyH + gap
         }
         placed = result
+        layoutPanel()
+    }
+
+    /** Rects for the open panel (header buttons, clipboard rows, quick-edit grid). */
+    private fun layoutPanel() {
+        val stripH = dp(44f)
+        val headerH = dp(42f)
+        val gap = dp(4f)
+        panelCloseRect = RectF(width - dp(52f), stripH, width.toFloat(), stripH + headerH)
+        panelClearRect = RectF(width - dp(52f) - dp(76f), stripH,
+            width - dp(52f), stripH + headerH)
+        val listTop = stripH + headerH + gap
+        val itemH = dp(46f)
+        val listHeight = height - listTop - gap
+        val maxScroll = maxOf(0f, clipboardItems.size * (itemH + gap) - gap - listHeight)
+        clipScroll = clipScroll.coerceIn(0f, maxScroll)
+        clipRows = clipboardItems.mapIndexed { i, item ->
+            val top = listTop + i * (itemH + gap) - clipScroll
+            val rect = RectF(gap, top, width - gap, top + itemH)
+            val deleteRect = RectF(rect.right - dp(44f), top, rect.right, top + itemH)
+            val pinRect = RectF(deleteRect.left - dp(64f), top, deleteRect.left, top + itemH)
+            ClipRow(item, rect, pinRect, deleteRect)
+        }
+        val actions = listOf(
+            EditAction.LEFT to "←", EditAction.UP to "↑",
+            EditAction.DOWN to "↓", EditAction.RIGHT to "→",
+            EditAction.HOME to "Home", EditAction.END to "End",
+            EditAction.SELECT_WORD to "Select word", EditAction.SELECT_ALL to "Select all",
+            EditAction.CUT to "Cut", EditAction.COPY to "Copy",
+            EditAction.PASTE to "Paste", EditAction.DELETE_WORD to "Delete word"
+        )
+        val cols = 4
+        val cellW = (width - gap * (cols + 1)) / cols
+        val cellH = dp(48f)
+        quickButtons = actions.mapIndexed { i, (action, label) ->
+            val col = i % cols
+            val rowIdx = i / cols
+            val left = gap + col * (cellW + gap)
+            val top = listTop + rowIdx * (cellH + gap)
+            Triple(action, label, RectF(left, top, left + cellW, top + cellH))
+        }
     }
 
     /**
@@ -339,21 +490,38 @@ class KeyboardView(context: Context) : View(context) {
         canvas.drawPath(path, paint)
     }
 
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        layoutKeys()
-        canvas.drawColor(theme.keyboardBg)
+    /** Clipboard toolbar icon: outline board with a clip on top (drawn, no emoji). */
+    private fun drawClipboardIcon(canvas: Canvas, rect: RectF, color: Int) {
+        val w = dp(17f)
+        val h = dp(21f)
+        val left = rect.centerX() - w / 2f
+        val top = rect.centerY() - h / 2f + dp(2f)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = dp(1.8f)
+        paint.color = color
+        canvas.drawRoundRect(RectF(left, top, left + w, top + h), dp(3f), dp(3f), paint)
+        paint.style = Paint.Style.FILL
+        canvas.drawRoundRect(
+            RectF(rect.centerX() - dp(5f), top - dp(4f), rect.centerX() + dp(5f), top + dp(3f)),
+            dp(2f), dp(2f), paint
+        )
+        // Two text lines on the board.
+        paint.color = color
+        canvas.drawRect(left + dp(3.5f), top + dp(8f), left + w - dp(3.5f), top + dp(9.6f), paint)
+        canvas.drawRect(left + dp(3.5f), top + dp(13f), left + w - dp(6f), top + dp(14.6f), paint)
+    }
 
-        // Suggestion strip / toolbar
+    private fun drawStrip(canvas: Canvas) {
         paint.color = theme.suggestionBg
         canvas.drawRect(stripRect, paint)
+        val ty = stripRect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
         if (candidateRects.isNotEmpty()) {
             candidateRects.forEachIndexed { i, (text, rect) ->
                 textPaint.color = if (i == 0) theme.accent else theme.text
                 textPaint.textSize = sp(17f)
                 textPaint.isFakeBoldText = i == 0
-                val ty = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
-                canvas.drawText(displayLabel(text), rect.centerX(), ty, textPaint)
+                val cy = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
+                canvas.drawText(displayLabel(text), rect.centerX(), cy, textPaint)
                 if (i > 0) {
                     paint.color = theme.keyFunctionBg
                     canvas.drawRect(rect.left, dp(10f), rect.left + dp(1f),
@@ -361,23 +529,136 @@ class KeyboardView(context: Context) : View(context) {
                 }
             }
             textPaint.isFakeBoldText = false
+            // Clipboard icon stays reachable while composing.
+            val iconRect = RectF(width - dp(48f), 0f, width.toFloat(), stripRect.bottom)
+            drawClipboardIcon(canvas, iconRect, theme.textSecondary)
         } else {
-            // Toolbar: layout name on the left, settings gear on the right.
+            // Toolbar: layout name left; clipboard, quick-edit, gear right.
             textPaint.color = theme.textSecondary
             textPaint.textSize = sp(15f)
             textPaint.textAlign = Paint.Align.LEFT
-            val ty = stripRect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
             canvas.drawText(layoutName(), dp(16f), ty, textPaint)
             textPaint.textAlign = Paint.Align.CENTER
+            drawClipboardIcon(canvas, clipboardIconRect,
+                if (panel == Panel.CLIPBOARD) theme.accent else theme.textSecondary)
+            textPaint.color = if (panel == Panel.QUICK_EDIT) theme.accent else theme.textSecondary
             textPaint.textSize = sp(20f)
+            canvas.drawText("✎", editIconRect.centerX(), ty, textPaint)
+            textPaint.color = theme.textSecondary
             canvas.drawText("⚙", gearRect.centerX(), ty, textPaint)
+        }
+    }
+
+    private fun drawPanel(canvas: Canvas) {
+        val stripH = dp(44f)
+        val headerH = dp(42f)
+        val gap = dp(4f)
+        // Header: panel title left, Clear (clipboard only) + Close right.
+        textPaint.color = theme.text
+        textPaint.textSize = sp(16f)
+        textPaint.isFakeBoldText = true
+        textPaint.textAlign = Paint.Align.LEFT
+        val headerTy = stripH + headerH / 2f -
+            (textPaint.descent() + textPaint.ascent()) / 2f
+        canvas.drawText(
+            if (panel == Panel.CLIPBOARD) "Clipboard" else "Quick edit",
+            dp(16f), headerTy, textPaint
+        )
+        textPaint.isFakeBoldText = false
+        textPaint.textAlign = Paint.Align.CENTER
+        if (panel == Panel.CLIPBOARD) {
+            textPaint.color = theme.accent
+            textPaint.textSize = sp(14f)
+            canvas.drawText("Clear", panelClearRect.centerX(), headerTy, textPaint)
+        }
+        textPaint.color = theme.textSecondary
+        textPaint.textSize = sp(18f)
+        canvas.drawText("✕", panelCloseRect.centerX(), headerTy, textPaint)
+
+        if (panel == Panel.CLIPBOARD) {
+            if (clipboardItems.isEmpty()) {
+                textPaint.color = theme.textSecondary
+                textPaint.textSize = sp(14f)
+                val cy = stripH + headerH + dp(48f)
+                canvas.drawText("No copied text yet.", width / 2f, cy, textPaint)
+                canvas.drawText(
+                    "Copy something, then open this panel to paste it.",
+                    width / 2f, cy + dp(22f), textPaint
+                )
+                return
+            }
+            val listTop = stripH + headerH + gap
+            canvas.save()
+            canvas.clipRect(0f, listTop, width.toFloat(), height.toFloat())
+            for (row in clipRows) {
+                if (row.rect.bottom < listTop || row.rect.top > height) continue
+                paint.color = theme.keyBg
+                canvas.drawRoundRect(row.rect, dp(8f), dp(8f), paint)
+                if (row.item.pinned) {
+                    paint.color = theme.accent
+                    canvas.drawRoundRect(
+                        RectF(row.rect.left, row.rect.top, row.rect.left + dp(4f), row.rect.bottom),
+                        dp(2f), dp(2f), paint
+                    )
+                }
+                // Item text, single line, truncated to fit before the buttons.
+                textPaint.color = theme.text
+                textPaint.textSize = sp(14f)
+                textPaint.textAlign = Paint.Align.LEFT
+                val textLeft = row.rect.left + dp(12f)
+                val avail = row.pinRect.left - textLeft - dp(6f)
+                val singleLine = row.item.text.replace('\n', ' ')
+                val count = textPaint.breakText(singleLine, true, avail, null)
+                val shown = if (count < singleLine.length) {
+                    singleLine.substring(0, maxOf(0, count - 1)) + "…"
+                } else singleLine
+                val itemTy = row.rect.centerY() -
+                    (textPaint.descent() + textPaint.ascent()) / 2f
+                canvas.drawText(shown, textLeft, itemTy, textPaint)
+                textPaint.textAlign = Paint.Align.CENTER
+                textPaint.color = if (row.item.pinned) theme.accent else theme.textSecondary
+                textPaint.textSize = sp(12f)
+                canvas.drawText(
+                    if (row.item.pinned) "Pinned" else "Pin",
+                    row.pinRect.centerX(), itemTy, textPaint
+                )
+                textPaint.color = theme.textSecondary
+                textPaint.textSize = sp(15f)
+                canvas.drawText("✕", row.deleteRect.centerX(), itemTy, textPaint)
+            }
+            canvas.restore()
+        } else {
+            for ((_, label, rect) in quickButtons) {
+                paint.color = theme.keyBg
+                canvas.drawRoundRect(rect, dp(8f), dp(8f), paint)
+                textPaint.color = theme.text
+                textPaint.textSize = if (label.length <= 2) sp(19f) else sp(13.5f)
+                val cy = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
+                canvas.drawText(label, rect.centerX(), cy, textPaint)
+            }
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        layoutKeys()
+        canvas.drawColor(theme.keyboardBg)
+        drawStrip(canvas)
+
+        if (panel != Panel.NONE) {
+            drawPanel(canvas)
+            return
         }
 
         for (pk in placed) {
             val key = pk.key
             val isFunction = key.type != KeyType.CHAR && key.type != KeyType.SPACE
             paint.color = when {
+                key.type == KeyType.SHIFT && shiftState == ShiftState.CAPS_LOCK ->
+                    theme.accent
                 pressed === pk -> theme.keyPressedBg
+                key.type == KeyType.SHIFT && shiftState == ShiftState.ONE_SHOT ->
+                    theme.keyPressedBg
                 isFunction -> theme.keyFunctionBg
                 else -> theme.keyBg
             }
@@ -395,12 +676,28 @@ class KeyboardView(context: Context) : View(context) {
                     KeyType.EMOJI_TOGGLE -> sp(21f)
                     else -> sp(19f)
                 }
-                if (key.type == KeyType.SHIFT && shiftOn) textPaint.color = theme.accent
+                if (key.type == KeyType.SHIFT && shiftState == ShiftState.ONE_SHOT) {
+                    textPaint.color = theme.accent
+                }
+                if (key.type == KeyType.SHIFT && shiftState == ShiftState.CAPS_LOCK) {
+                    textPaint.color = android.graphics.Color.WHITE
+                }
                 if (key.type == KeyType.SPACE && cursorMode) textPaint.color = theme.accent
                 val labelY = pk.rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
                 val shown = if (key.type == KeyType.SPACE && cursorMode) "◀ cursor ▶"
                     else displayLabel(label)
                 canvas.drawText(shown, pk.rect.centerX(), labelY, textPaint)
+                if (key.type == KeyType.SHIFT && shiftState == ShiftState.CAPS_LOCK) {
+                    // Underline bar: caps lock must look different from
+                    // the one-shot highlight at a glance.
+                    paint.color = android.graphics.Color.WHITE
+                    val barW = dp(16f)
+                    canvas.drawRoundRect(
+                        RectF(pk.rect.centerX() - barW / 2f, pk.rect.bottom - dp(9f),
+                            pk.rect.centerX() + barW / 2f, pk.rect.bottom - dp(6f)),
+                        dp(1.5f), dp(1.5f), paint
+                    )
+                }
             }
 
             if (key.hint.isNotEmpty() && !shiftOn) {
@@ -413,9 +710,12 @@ class KeyboardView(context: Context) : View(context) {
             }
         }
 
-        // Key popup: enlarged key above the pressed key.
+        // Key popup: enlarged key above the pressed key. For x/c/v
+        // long-press the popup label becomes Cut/Copy/Paste.
         popup?.let { pk ->
-            val w = maxOf(pk.rect.width() * 1.5f, dp(56f))
+            val label = popupLabel ?: keyLabel(pk.key)
+            val w = maxOf(pk.rect.width() * 1.5f, dp(56f),
+                textPaint.measureText(label) + dp(28f))
             val h = dp(64f)
             val left = (pk.rect.centerX() - w / 2f).coerceIn(dp(2f), width - w - dp(2f))
             val top = (pk.rect.top - h - dp(6f)).coerceAtLeast(dp(2f))
@@ -427,14 +727,15 @@ class KeyboardView(context: Context) : View(context) {
             paint.color = theme.accent
             canvas.drawRoundRect(rect, dp(10f), dp(10f), paint)
             paint.style = Paint.Style.FILL
-            val label = keyLabel(pk.key)
             if (label == "।") {
                 drawDari(canvas, rect.centerX(), rect.centerY(), h * 0.45f, theme.text)
             } else {
                 textPaint.color = theme.text
-                textPaint.textSize = sp(28f)
+                textPaint.textSize = if (label.length <= 2) sp(28f) else sp(20f)
+                textPaint.isFakeBoldText = popupLabel != null
                 val ty = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
                 canvas.drawText(displayLabel(label), rect.centerX(), ty, textPaint)
+                textPaint.isFakeBoldText = false
             }
         }
     }
@@ -465,6 +766,7 @@ class KeyboardView(context: Context) : View(context) {
     private fun showPopup(pk: PlacedKey) {
         popupRunnable?.let { handler.removeCallbacks(it) }
         popup = pk
+        popupLabel = null
         invalidate()
     }
 
@@ -473,9 +775,10 @@ class KeyboardView(context: Context) : View(context) {
         popupRunnable?.let { handler.removeCallbacks(it) }
         if (delay <= 0) {
             popup = null
+            popupLabel = null
             invalidate()
         } else {
-            val runnable = Runnable { popup = null; invalidate() }
+            val runnable = Runnable { popup = null; popupLabel = null; invalidate() }
             popupRunnable = runnable
             handler.postDelayed(runnable, delay)
         }
@@ -492,8 +795,8 @@ class KeyboardView(context: Context) : View(context) {
                     out = out.uppercase()
                 }
                 l.onChar(out)
-                if ((mode == LayoutMode.JATIYO || mode == LayoutMode.PROBHAT) && shiftOn) {
-                    shiftOn = false
+                if (shiftState == ShiftState.ONE_SHOT) {
+                    shiftState = ShiftState.OFF
                     invalidate()
                 }
             }
@@ -509,15 +812,98 @@ class KeyboardView(context: Context) : View(context) {
         }
     }
 
+    /** Long-press edit action for x/c/v in letter layouts, else null. */
+    private fun longPressEditAction(key: Key): Pair<EditAction, String>? {
+        if (mode != LayoutMode.PHONETIC && mode != LayoutMode.ENGLISH) return null
+        if (key.type != KeyType.CHAR) return null
+        return when (key.label) {
+            "x" -> EditAction.CUT to "Cut"
+            "c" -> EditAction.COPY to "Copy"
+            "v" -> EditAction.PASTE to "Paste"
+            else -> null
+        }
+    }
+
+    private fun stripTap(x: Float, y: Float) {
+        val l = listener ?: return
+        if (candidateRects.isNotEmpty()) {
+            val tapped = candidateRects.firstOrNull { it.second.contains(x, y) }
+            when {
+                tapped != null -> l.onCandidateTap(tapped.first)
+                x >= width - dp(48f) -> l.onRequestClipboard()
+            }
+            return
+        }
+        when {
+            clipboardIconRect.contains(x, y) -> {
+                if (panel == Panel.CLIPBOARD) closePanel() else l.onRequestClipboard()
+            }
+            editIconRect.contains(x, y) -> {
+                if (panel == Panel.QUICK_EDIT) closePanel() else showPanel(Panel.QUICK_EDIT)
+            }
+            gearRect.contains(x, y) -> l.onOpenSettings()
+        }
+    }
+
+    private fun panelTap(x: Float, y: Float) {
+        val l = listener ?: return
+        when {
+            panelCloseRect.contains(x, y) -> closePanel()
+            panel == Panel.CLIPBOARD && panelClearRect.contains(x, y) -> l.onClipboardClear()
+            panel == Panel.CLIPBOARD -> {
+                val row = clipRows.firstOrNull { it.rect.contains(x, y) } ?: return
+                when {
+                    row.deleteRect.contains(x, y) -> l.onClipboardDelete(row.item)
+                    row.pinRect.contains(x, y) -> l.onClipboardPin(row.item)
+                    else -> {
+                        closePanel()
+                        l.onClipboardPaste(row.item)
+                    }
+                }
+            }
+            panel == Panel.QUICK_EDIT -> {
+                val button = quickButtons.firstOrNull { it.third.contains(x, y) } ?: return
+                keyFeedback()
+                l.onEditAction(button.first)
+            }
+        }
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = event.x
+                downY = event.y
                 downTime = event.downTime
                 longPressFired = false
                 cursorMode = false
                 if (stripRect.contains(event.x, event.y)) {
                     pressed = null
+                    return true
+                }
+                if (panel != Panel.NONE) {
+                    pressed = null
+                    panelDownY = event.y
+                    panelScrollAtDown = clipScroll
+                    panelMoved = false
+                    if (panel == Panel.CLIPBOARD) {
+                        val row = clipRows.firstOrNull {
+                            it.rect.contains(event.x, event.y) &&
+                                !it.pinRect.contains(event.x, event.y) &&
+                                !it.deleteRect.contains(event.x, event.y)
+                        }
+                        if (row != null) {
+                            val runnable = Runnable {
+                                if (!panelMoved) {
+                                    longPressFired = true
+                                    keyFeedback()
+                                    listener?.onClipboardDelete(row.item)
+                                }
+                            }
+                            panelLongPressRunnable = runnable
+                            handler.postDelayed(runnable, 600)
+                        }
+                    }
                     return true
                 }
                 pressed = keyAt(event.x, event.y)
@@ -542,11 +928,24 @@ class KeyboardView(context: Context) : View(context) {
                     } else {
                         val runnable = object : Runnable {
                             override fun run() {
+                                val edit = longPressEditAction(pk.key)
                                 when {
                                     pk.key.type == KeyType.BACKSPACE -> {
                                         longPressFired = true
                                         listener?.onBackspace()
                                         handler.postDelayed(this, 60)
+                                    }
+                                    edit != null -> {
+                                        // Owner request: long-press x/c/v =
+                                        // Cut/Copy/Paste. Popup names the
+                                        // action as it fires; releasing the
+                                        // key does not type the letter.
+                                        longPressFired = true
+                                        popup = pk
+                                        popupLabel = edit.second
+                                        keyFeedback()
+                                        listener?.onEditAction(edit.first)
+                                        invalidate()
                                     }
                                     pk.key.hint.isNotEmpty() && pk.key.hint != "…" -> {
                                         longPressFired = true
@@ -563,6 +962,17 @@ class KeyboardView(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (panel == Panel.CLIPBOARD) {
+                    val dy = event.y - panelDownY
+                    if (abs(dy) > dp(10f)) {
+                        panelMoved = true
+                        panelLongPressRunnable?.let { handler.removeCallbacks(it) }
+                        clipScroll = panelScrollAtDown - dy
+                        layoutPanel()
+                        invalidate()
+                    }
+                    return true
+                }
                 if (cursorMode) {
                     // Speed setting (default 150): higher = less drag per
                     // cursor step. Step threshold = 2400/speed dp
@@ -584,6 +994,8 @@ class KeyboardView(context: Context) : View(context) {
                 repeatRunnable = null
                 cursorRunnable?.let { handler.removeCallbacks(it) }
                 cursorRunnable = null
+                panelLongPressRunnable?.let { handler.removeCallbacks(it) }
+                panelLongPressRunnable = null
                 hidePopupDelayed()
                 val pk = pressed
                 pressed = null
@@ -591,11 +1003,11 @@ class KeyboardView(context: Context) : View(context) {
                 cursorMode = false
                 invalidate()
                 if (stripRect.contains(event.x, event.y)) {
-                    val tapped = candidateRects.firstOrNull { it.second.contains(event.x, event.y) }
-                    when {
-                        tapped != null -> listener?.onCandidateTap(tapped.first)
-                        gearRect.contains(event.x, event.y) -> listener?.onOpenSettings()
-                    }
+                    stripTap(event.x, event.y)
+                    return true
+                }
+                if (panel != Panel.NONE) {
+                    if (!panelMoved && !longPressFired) panelTap(event.x, event.y)
                     return true
                 }
                 if (pk != null && !longPressFired && !wasCursorMode) {
@@ -612,7 +1024,10 @@ class KeyboardView(context: Context) : View(context) {
                 repeatRunnable = null
                 cursorRunnable?.let { handler.removeCallbacks(it) }
                 cursorRunnable = null
+                panelLongPressRunnable?.let { handler.removeCallbacks(it) }
+                panelLongPressRunnable = null
                 popup = null
+                popupLabel = null
                 pressed = null
                 cursorMode = false
                 invalidate()
@@ -626,6 +1041,7 @@ class KeyboardView(context: Context) : View(context) {
         repeatRunnable?.let { handler.removeCallbacks(it) }
         cursorRunnable?.let { handler.removeCallbacks(it) }
         popupRunnable?.let { handler.removeCallbacks(it) }
+        panelLongPressRunnable?.let { handler.removeCallbacks(it) }
         super.onDetachedFromWindow()
     }
 }

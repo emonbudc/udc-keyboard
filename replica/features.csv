@@ -5,16 +5,16 @@ English QWERTY with quick Bangla/English switch,Typing,must,yes,partial,v0.3.0: 
 National (Jatiyo) layout,Typing,must,yes,partial,"v0.2.0: BDS 1738 keymap (xkb bd + chart cross-check), shift layer, auto vowel forming; device test pending"
 Probhat layout,Typing,should,yes,partial,"v0.3.0: xkb bd(probhat)/in(ben_probhat) + KeysLingo chart cross-check, 12/9/9 mobile rows, default off in picker; device test pending"
 Word suggestion while composing,Suggestion,must,yes,partial,"v0.3.0: strip shows parser conversion + learned words + 25k Bangla dictionary (CC BY 4.0, Leipzig via aosp-dictionaries) + own 370-word list, tap commits; device test pending"
-Next word suggestion,Suggestion,should,yes,no,Play feature 6
+Next word suggestion,Suggestion,should,yes,partial,"v0.4.0: after word+space in phonetic, strip shows user-learned bigrams then bundled bigram pairs for 7543 words (CC BY 4.0, Leipzig via aosp-dictionaries); device test pending"
 Emoji in suggestions,Suggestion,could,yes,no,Play feature 7
 Full emoji panel,Emoji,should,yes,partial,"v0.1.0 slice: small common-emoji grid only, no categories/recent"
 Continuous voice typing,Voice,should,yes,no,Play feature 4; needs mic+internet permission
 Themes + theme store,Theme,should,yes,partial,"v0.1.0 slice: light default + dark-navy toggle only, no store"
 Theme builder (custom/photo theme),Theme,could,yes,no,Official site; own implementation only
 Number pad,Typing,could,yes,no,Play feature 8
-Number row small/large extra row,Typing,should,yes,no,Play feature 9
-Clipboard recent copied texts,Clipboard,should,yes,no,Play feature 10
-Quick text editing options,Editing,should,yes,no,Play feature 11
+Number row small/large extra row,Typing,should,yes,partial,"v0.4.0: optional number row (settings toggle, default off); Bangla digits in Bangla layouts, Latin in English, long-press for other script; device test pending"
+Clipboard recent copied texts,Clipboard,should,yes,partial,"v0.4.0: clipboard panel, last 30 unpinned + pinned, tap paste, pin/delete/clear; capture only while IME visible (Android limit); device test pending"
+Quick text editing options,Editing,should,yes,partial,"v0.4.0: quick-edit panel (arrows, home/end, select word/all, cut/copy/paste, delete word) + long-press x/c/v cut/copy/paste; device test pending"
 Arabic language add-on,Language,could,yes,no,Play feature 12
 Chakma language add-on,Language,could,yes,no,Play feature 12
 Cursor move by holding/dragging space key,Editing,should,yes,partial,v0.3.0: hold spacebar past delay then drag; delay/speed in Advanced settings; device test pending

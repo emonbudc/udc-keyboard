@@ -58,6 +58,9 @@ object Prefs {
     const val KEY_SHOW_TYPED = "show_typed_word"
     const val KEY_VOICE_ENGINE = "voice_typing_engine"
 
+    // Phase 4
+    const val KEY_NUMBER_ROW = "number_row"
+
     fun prefs(context: android.content.Context) =
         context.getSharedPreferences(NAME, android.content.Context.MODE_PRIVATE)
 

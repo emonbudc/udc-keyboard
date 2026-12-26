@@ -161,6 +161,21 @@ class MainActivity : Activity() {
         layoutSwitch("Probhat (প্রভাত)", Prefs.KEY_LAYOUT_PROBHAT, defaultOn = false)
         layoutSwitch("English", Prefs.KEY_LAYOUT_ENGLISH)
 
+        body.addView(sectionTitle("Keyboard"))
+        body.addView(Switch(this).apply {
+            text = "Number row (extra row of digits above the letters)"
+            textSize = 14f
+            setTextColor(navy)
+            isChecked = prefs.getBoolean(Prefs.KEY_NUMBER_ROW, false)
+            setOnCheckedChangeListener { _, checked ->
+                prefs.edit().putBoolean(Prefs.KEY_NUMBER_ROW, checked).apply()
+            }
+        })
+        body.addView(bodyText(
+            "Bangla layouts show Bangla digits, English shows Latin digits. " +
+                "Long-press a digit for the other script. The keyboard gets taller while this is on."
+        ))
+
         body.addView(sectionTitle("Theme"))
         body.addView(Switch(this).apply {
             text = "Dark-navy theme (off = light)"
@@ -305,7 +320,7 @@ class MainActivity : Activity() {
 
         body.addView(sectionTitle("About"))
         body.addView(bodyText(
-            "UDC Keyboard v0.3.0 — offline; the only permission is vibration for keypress feedback. Your typing never leaves the phone."
+            "UDC Keyboard v0.4.0 — offline; the only permission is vibration for keypress feedback. Your typing and clipboard history never leave the phone."
         ))
 
         // Dedicated Credits section (owner instruction): every third-party
@@ -315,14 +330,16 @@ class MainActivity : Activity() {
             "Ridmik Parser — phonetic (Roman to Bangla) engine. " +
                 "Copyright (c) 2012 Shamim Hasnath. " +
                 "Licence: BSD-3-Clause. Source: github.com/sha256/Ridmik-Parser",
-            "Bangla dictionary wordlist — top 25,000 words used for suggestions, " +
+            "Bangla dictionary wordlist — top 25,000 words used for suggestions " +
+                "and next-word (bigram) pairs for 7,543 of those words, " +
                 "from the Bangla main wordlist in Helium314/aosp-dictionaries " +
                 "(dictionary by Md. Rifat Hasan Jihan), based on word lists from " +
                 "the Leipzig Corpora Collection (wortschatz.uni-leipzig.de), " +
                 "proofread and corrected by the aosp-dictionaries contributors. " +
                 "Licence: Creative Commons Attribution 4.0 International (CC BY 4.0), " +
                 "creativecommons.org/licenses/by/4.0 — changes made: extracted the " +
-                "25,000 most frequent words as a plain word list.",
+                "25,000 most frequent words as a plain word list and their " +
+                "next-word pairs as a plain pair list.",
             "Jatiyo layout — key positions follow the Bangladesh national " +
                 "standard (BDS 1738, Bangladesh Computer Council specification), " +
                 "as published in xkeyboard-config.",

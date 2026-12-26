@@ -27,11 +27,16 @@ Any modifications made in this repo will be noted here.
   (see `wordlists/main_bn.source` in that repository)
 - Licence: Creative Commons Attribution 4.0 International (CC BY 4.0) —
   https://creativecommons.org/licenses/by/4.0/
-- Location in this repo: `app/src/main/assets/bangla_words.txt`
+- Location in this repo: `app/src/main/assets/bangla_words.txt` and
+  `app/src/main/assets/bangla_bigrams.txt`
 - Changes made: extracted the 25,000 most frequent words (Bangla script
   only, at least two characters) as a plain frequency-ordered word list
-  for the suggestion strip. Bigram/next-word data from the source file is
-  not included in this version.
+  for the suggestion strip (v0.3.0), and the next-word (bigram) pairs
+  for 7,543 of those words (up to four likely next words each, source
+  order kept) as a plain pair list for next-word suggestions (v0.4.0).
+  Licence re-verified 2026-12-27 against the repository README
+  (Bangla main: next-word data yes, 147,962 words, "source lists under
+  CC BY 4.0").
 
 ## Keyboard layout standards (factual key positions)
 

@@ -1,11 +1,14 @@
 package xyz.repdoc.udckeyboard
 
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.inputmethodservice.InputMethodService
+import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedTextRequest
 import net.hasnath.ridmikparser.RidmikParser
 
 /**
@@ -13,11 +16,28 @@ import net.hasnath.ridmikparser.RidmikParser
  * Jatiyo, Probhat and English layouts, spacebar swipe switches layout,
  * suggestion strip, symbol layer, simple emoji panel.
  *
- * Suggestions (phase 3): parser conversion first (or the typed Roman
- * first when "Show typed word" is on), then learned words matching the
- * typed Roman prefix, then the bundled Bangla dictionary (CC BY 4.0, see Credits)
- * and own common-word list matching the converted
- * Bangla prefix. Next-word/bigram prediction is not in this phase.
+ * Suggestions: while composing, parser conversion first (or the typed
+ * Roman first when "Show typed word" is on), then learned words, then
+ * the bundled Bangla dictionary (CC BY 4.0, see Credits) and own
+ * common-word list. After a word is committed with space in phonetic
+ * mode, the strip shows next-word candidates: user-learned bigrams
+ * first, then bundled bigram data (same CC BY 4.0 source). Tapping a
+ * next-word candidate commits it plus a space and learns the pair.
+ *
+ * Clipboard (phase 4): recent copied texts are stored locally only.
+ * Android restricts clipboard access for background apps, so capture
+ * happens while this IME's window is visible: on the primary-clip
+ * changed callback, when the input view starts/shows, and when the
+ * clipboard panel is opened. Copies made while another keyboard or no
+ * keyboard is active may therefore be missed until the next time this
+ * keyboard opens — that is an Android limit, documented honestly.
+ * Text from password fields is never stored.
+ *
+ * Long-press x/c/v = Cut/Copy/Paste and the quick-edit panel act via
+ * InputConnection. Any composing phonetic word is committed first, so
+ * the action applies to real text and the current selection. Cut/Copy
+ * with no selection do nothing (select text first, e.g. quick-edit
+ * "Select word").
  */
 class KeyboardService : InputMethodService(), KeyboardListener {
 
@@ -26,8 +46,29 @@ class KeyboardService : InputMethodService(), KeyboardListener {
     private var keyboardView: KeyboardView? = null
     private val composing = StringBuilder()
 
+    /** Last word committed in phonetic mode; drives next-word candidates. */
+    private var lastWord: String = ""
+
+    private var clipboardManager: ClipboardManager? = null
+    private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
+        captureClipboard()
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        clipboardManager =
+            getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboardManager?.addPrimaryClipChangedListener(clipListener)
+    }
+
+    override fun onDestroy() {
+        clipboardManager?.removePrimaryClipChangedListener(clipListener)
+        super.onDestroy()
+    }
+
     override fun onCreateInputView(): View {
         DictionaryWords.load(this)
+        BigramWords.load(this)
         val view = KeyboardView(this)
         view.listener = this
         keyboardView = view
@@ -38,12 +79,21 @@ class KeyboardService : InputMethodService(), KeyboardListener {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         composing.clear()
+        lastWord = ""
         keyboardView?.let {
             applyTheme(it)
+            it.closePanel()
             it.candidates = emptyList()
+            it.refreshFromSettings()
             val enabled = Prefs.enabledLayouts(this)
             if (it.baseMode() !in enabled) it.setMode(enabled.first())
         }
+        captureClipboard()
+    }
+
+    override fun onWindowShown() {
+        super.onWindowShown()
+        captureClipboard()
     }
 
     override fun onFinishInput() {
@@ -79,6 +129,19 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         view.candidates = list.distinct().take(5)
     }
 
+    /** Next-word candidates after [word] (phonetic mode only). */
+    private fun showNextWords(word: String) {
+        val view = keyboardView ?: return
+        if (!isPhonetic() || word.isBlank()) {
+            view.candidates = emptyList()
+            return
+        }
+        val list = mutableListOf<String>()
+        list.addAll(learnedDb.userNextWords(word))
+        list.addAll(BigramWords.nextWords(word))
+        view.candidates = list.distinct().take(5)
+    }
+
     private fun updateComposing() {
         val ic = currentInputConnection ?: return
         val cand = candidate()
@@ -96,6 +159,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         learnedDb.record(composing.toString(), cand)
         composing.clear()
         keyboardView?.candidates = emptyList()
+        lastWord = ""
         val ic = currentInputConnection ?: return
         ic.commitText(cand, 1)
     }
@@ -128,6 +192,8 @@ class KeyboardService : InputMethodService(), KeyboardListener {
             updateComposing()
         } else {
             commitComposing()
+            lastWord = ""
+            keyboardView?.candidates = emptyList()
             val base = keyboardView?.baseMode()
             val out = if (base == LayoutMode.JATIYO || base == LayoutMode.PROBHAT) {
                 fixedLayoutOutput(text)
@@ -142,6 +208,9 @@ class KeyboardService : InputMethodService(), KeyboardListener {
             composing.deleteCharAt(composing.length - 1)
             updateComposing()
         } else {
+            // Deleting past the space ends the next-word context.
+            lastWord = ""
+            keyboardView?.candidates = emptyList()
             val before = ic.getTextBeforeCursor(1, 0)
             if (!before.isNullOrEmpty()) {
                 ic.deleteSurroundingText(1, 0)
@@ -158,29 +227,49 @@ class KeyboardService : InputMethodService(), KeyboardListener {
             // "Show typed word" puts the Roman first in the strip.
             val cand = candidate()
             learnedDb.record(composing.toString(), cand)
+            if (lastWord.isNotBlank()) learnedDb.recordBigram(lastWord, cand)
             composing.clear()
-            keyboardView?.candidates = emptyList()
             ic.commitText("$cand ", 1)
+            lastWord = cand
+            showNextWords(cand)
         } else {
             ic.commitText(" ", 1)
+            lastWord = ""
+            keyboardView?.candidates = emptyList()
         }
     }
 
     override fun onCandidateTap(text: String) {
         val ic = currentInputConnection ?: return
-        if (composing.isEmpty()) return
+        if (composing.isEmpty()) {
+            // Next-word candidate tap: commit it plus a space, learn the
+            // pair, then offer the following word.
+            if (lastWord.isBlank()) return
+            learnedDb.recordBigram(lastWord, text)
+            ic.commitText("$text ", 1)
+            lastWord = text
+            showNextWords(text)
+            return
+        }
         val roman = composing.toString()
         // Only Bangla choices are learned; tapping the typed Roman word
         // commits it as-is and teaches nothing.
-        if (text != roman) learnedDb.record(roman, text)
+        if (text != roman) {
+            learnedDb.record(roman, text)
+            if (lastWord.isNotBlank()) learnedDb.recordBigram(lastWord, text)
+        }
         composing.clear()
-        keyboardView?.candidates = emptyList()
         ic.commitText("$text ", 1)
+        lastWord = if (text != roman) text else ""
+        if (lastWord.isNotBlank()) showNextWords(text)
+        else keyboardView?.candidates = emptyList()
     }
 
     override fun onCursorMove(steps: Int) {
         val ic = currentInputConnection ?: return
         if (composing.isNotEmpty()) commitComposing()
+        lastWord = ""
+        keyboardView?.candidates = emptyList()
         val code = if (steps > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
         repeat(kotlin.math.abs(steps)) {
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
@@ -196,6 +285,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
 
     override fun onSpaceSwipe() {
         commitComposing()
+        lastWord = ""
         val view = keyboardView ?: return
         val enabled = Prefs.enabledLayouts(this)
         if (enabled.size < 2) return
@@ -206,6 +296,8 @@ class KeyboardService : InputMethodService(), KeyboardListener {
 
     override fun onEnter() {
         commitComposing()
+        lastWord = ""
+        keyboardView?.candidates = emptyList()
         val ic = currentInputConnection ?: return
         val action = currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: 0
         val noEnterAction = (currentInputEditorInfo?.imeOptions ?: 0) and
@@ -216,6 +308,141 @@ class KeyboardService : InputMethodService(), KeyboardListener {
             ic.performEditorAction(action)
         } else {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+        }
+    }
+
+    // ---- clipboard ------------------------------------------------------
+
+    private fun isPasswordField(): Boolean {
+        val inputType = currentInputEditorInfo?.inputType ?: return false
+        val cls = inputType and InputType.TYPE_MASK_CLASS
+        val variation = inputType and InputType.TYPE_MASK_VARIATION
+        return when (cls) {
+            InputType.TYPE_CLASS_TEXT ->
+                variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                    variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
+                    variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            InputType.TYPE_CLASS_NUMBER ->
+                variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            else -> false
+        }
+    }
+
+    /**
+     * Store the current system clipboard text, if any. Only succeeds
+     * while this IME is the active input method with a visible window
+     * (Android background clipboard restriction); safe to call often —
+     * duplicates only refresh their timestamp.
+     */
+    private fun captureClipboard() {
+        if (isPasswordField()) return
+        val cm = clipboardManager ?: return
+        try {
+            if (!cm.hasPrimaryClip()) return
+            val clip = cm.primaryClip ?: return
+            if (clip.itemCount == 0) return
+            val text = clip.getItemAt(0).coerceToText(this)?.toString() ?: return
+            if (text.isNotBlank()) learnedDb.addClipboard(text)
+        } catch (e: Exception) {
+            // Clipboard unavailable (background restriction etc.) — ignore.
+        }
+    }
+
+    override fun onRequestClipboard() {
+        captureClipboard()
+        val view = keyboardView ?: return
+        view.clipboardItems = learnedDb.clipboardItems()
+        view.showPanel(Panel.CLIPBOARD)
+    }
+
+    override fun onClipboardPaste(item: ClipboardItem) {
+        val ic = currentInputConnection ?: return
+        commitComposing()
+        lastWord = ""
+        keyboardView?.candidates = emptyList()
+        ic.commitText(item.text, 1)
+    }
+
+    override fun onClipboardDelete(item: ClipboardItem) {
+        learnedDb.deleteClipboard(item.id)
+        keyboardView?.clipboardItems = learnedDb.clipboardItems()
+    }
+
+    override fun onClipboardPin(item: ClipboardItem) {
+        learnedDb.toggleClipboardPin(item.id)
+        keyboardView?.clipboardItems = learnedDb.clipboardItems()
+    }
+
+    override fun onClipboardClear() {
+        learnedDb.clearClipboard()
+        keyboardView?.clipboardItems = learnedDb.clipboardItems()
+    }
+
+    // ---- quick edit + long-press x/c/v ----------------------------------
+
+    override fun onEditAction(action: EditAction) {
+        val ic = currentInputConnection ?: return
+        // Finish any composing phonetic word first so cut/copy/paste and
+        // selection act on committed text, not the composing region.
+        if (composing.isNotEmpty()) commitComposing()
+        when (action) {
+            EditAction.LEFT -> sendKey(ic, KeyEvent.KEYCODE_DPAD_LEFT)
+            EditAction.RIGHT -> sendKey(ic, KeyEvent.KEYCODE_DPAD_RIGHT)
+            EditAction.UP -> sendKey(ic, KeyEvent.KEYCODE_DPAD_UP)
+            EditAction.DOWN -> sendKey(ic, KeyEvent.KEYCODE_DPAD_DOWN)
+            EditAction.HOME -> sendKey(ic, KeyEvent.KEYCODE_MOVE_HOME)
+            EditAction.END -> sendKey(ic, KeyEvent.KEYCODE_MOVE_END)
+            EditAction.SELECT_ALL ->
+                ic.performContextMenuAction(android.R.id.selectAll)
+            EditAction.CUT -> ic.performContextMenuAction(android.R.id.cut)
+            EditAction.COPY -> ic.performContextMenuAction(android.R.id.copy)
+            EditAction.PASTE -> {
+                ic.performContextMenuAction(android.R.id.paste)
+                captureClipboard()
+            }
+            EditAction.DELETE_WORD -> deleteWord()
+            EditAction.SELECT_WORD -> selectWord()
+        }
+        if (action != EditAction.COPY) {
+            lastWord = ""
+            keyboardView?.candidates = emptyList()
+        }
+    }
+
+    private fun sendKey(ic: android.view.inputmethod.InputConnection, code: Int) {
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+    }
+
+    private fun deleteWord() {
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(64, 0)?.toString() ?: return
+        if (before.isEmpty()) return
+        var i = before.length
+        while (i > 0 && before[i - 1].isWhitespace()) i--
+        while (i > 0 && !before[i - 1].isWhitespace()) i--
+        val count = before.length - i
+        if (count > 0) ic.deleteSurroundingText(count, 0)
+    }
+
+    private fun selectWord() {
+        val ic = currentInputConnection ?: return
+        val extracted = ic.getExtractedText(ExtractedTextRequest(), 0)
+        if (extracted == null || extracted.text == null) {
+            ic.performContextMenuAction(android.R.id.selectAll)
+            return
+        }
+        val text = extracted.text.toString()
+        val cursor = extracted.selectionEnd.coerceIn(0, text.length)
+        var start = cursor
+        while (start > 0 && !text[start - 1].isWhitespace()) start--
+        var end = cursor
+        while (end < text.length && !text[end].isWhitespace()) end++
+        if (end > start) {
+            ic.setSelection(
+                extracted.startOffset + start,
+                extracted.startOffset + end
+            )
         }
     }
 
