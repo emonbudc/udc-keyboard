@@ -174,3 +174,4 @@ Owner video + কথা: "লং প্রেস করে ধরে রাখ�
 - Composing: variant commit-এর আগে phonetic শব্দ commit হয় (service-এর onChar আগের মতোই); accented Latin অক্ষর Latin হিসেবেই বসে, phonetic হিসেবে নয়।
 - versionCode 11, versionName 0.6.2।
 - Device test: owner-এর ফোনে বাকি।
+- Actions run 51996280605 — প্রথম attempt fail (Maven Central 429 Too Many Requests, dependency resolve হয়নি — code-এর ভুল নয়), rerun (attempt 2) success (commit 735e677)। APK 1299403 bytes, sha256 8dbdcccaa05aba74af0ae587c29a186575c923afd565fde880faa7cde5e8a78b।
