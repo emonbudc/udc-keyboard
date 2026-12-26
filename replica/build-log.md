@@ -22,3 +22,15 @@ Owner phone screenshot (2026-12-27 00:01 Dhaka) থেকে ৪টা defect fi
 - Emoji button: ☺ + U+FE0E text presentation — monochrome outline, colored emoji নয়।
 - versionCode 2, versionName 0.1.1। Actions run 51986712753 — success (commit 2d2dfe2)। APK 847615 bytes, sha256 4ce61ea1fe6cc429a715924b517697b2a4a8975f0efe1cc83f17cbc8695e78b8।
 - Device test: owner-এর ফোনে আবার যাচাই বাকি।
+
+## v0.2.0 — phase 2: Jatiyo + settings, 2026-12-27
+
+- Jatiyo (National, S04): BDS 1738 keymap। Source cross-check: (1) xkeyboard-config `symbols/bd` (BCC specification-ভিত্তিক, Jamil Ahmed 2006) — https://songdongsheng.one/xkeyboard-config-2/symbols/bd ; (2) EveryKeyboard National chart — https://everykeyboard.com/bengali-keyboard ; (3) LearnType Jatiya course home-row (া=H, ক=J, ত=K, দ=L, hasanta=G)।
+- Conflict flagged: একটি third-party macOS port (almamunhossen/National-BSTI-Keyboard) F/H উল্টো দিয়েছে (F=া, H=ব); xkb/EveryKeyboard/LearnType তিনটাই F=ব/ভ, H=া/অ — standard-টাই নেওয়া হয়েছে। Owner device test-এ যাচাই বাকি।
+- Mobile রূপ: Q–P / A–L / Z–M সারি, shift layer-এ variant (corner hint-এ shift অক্ষর, long-press-এও বসে), shift একবারের (one-shot), spacebar-এ "জাতীয়", period key-তে দাঁড়ি। Automatic vowel forming: শব্দের শুরুতে কার দিলে স্বরবর্ণ (া→আ, ি→ই ইত্যাদি), ব্যঞ্জনের পরে কার-ই থাকে (m17n bn-national-jatiya আচরণ অনুসরণ)।
+- Spacebar swipe cycle: অভ্র → জাতীয় → English → অভ্র (enabled layout অনুযায়ী)।
+- Settings home (S12) + layout picker (S13): Setup steps, Layouts toggle (কমপক্ষে একটা on থাকতেই হবে — guard), Theme, Learned words, About & licences। UI English।
+- User dictionary foundation: plain SQLiteOpenHelper (Room নয় — নতুন dependency এড়াতে, সিদ্ধান্ত এখানে লেখা রইল), `learned_words(roman, bangla, count, last_used)`; phonetic commit-এ লেখা হয়, settings-এ count + Clear বাটন। Suggestion-এ এখনো ব্যবহার হয় না (phase 3)।
+- versionCode 3, versionName 0.2.0।
+- Actions run 51987497287 — success (commit c08658f)। APK 853639 bytes, sha256 2af269303d2b5006bf95517bc0470c32e3481db8f8ee2ecbf37ce47c8b675142।
+- Device test: owner-এর ফোনে বাকি (Jatiyo key position সহ)।
