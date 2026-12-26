@@ -25,7 +25,10 @@ enum class Panel { NONE, CLIPBOARD, QUICK_EDIT }
 /** Editing actions from the quick-edit panel and x/c/v long-press. */
 enum class EditAction {
     LEFT, RIGHT, UP, DOWN, HOME, END,
-    SELECT_WORD, SELECT_ALL, CUT, COPY, PASTE, DELETE_WORD
+    SELECT_WORD, SELECT_ALL, CUT, COPY, PASTE, DELETE_WORD,
+    // Long-press x/c/v: act on the current selection if there is one,
+    // otherwise select all text first (owner instruction, v0.4.2).
+    CUT_ALL, COPY_ALL, PASTE_ALL
 }
 
 data class Key(
@@ -830,14 +833,26 @@ class KeyboardView(context: Context) : View(context) {
         }
     }
 
-    /** Long-press edit action for x/c/v in letter layouts, else null. */
+    /**
+     * Whether the editor currently has a non-empty selection. Kept up to
+     * date by the service (onUpdateSelection); only drives the x/c/v
+     * popup label — the service re-checks authoritatively at action time.
+     */
+    var hasSelection: Boolean = false
+
+    /**
+     * Long-press edit action for x/c/v in letter layouts, else null.
+     * With a selection it acts on that selection only ("Cut"); with no
+     * selection it selects all text first ("Cut all") — owner instruction.
+     */
     private fun longPressEditAction(key: Key): Pair<EditAction, String>? {
         if (mode != LayoutMode.PHONETIC && mode != LayoutMode.ENGLISH) return null
         if (key.type != KeyType.CHAR) return null
+        val all = if (hasSelection) "" else " all"
         return when (key.label) {
-            "x" -> EditAction.CUT to "Cut"
-            "c" -> EditAction.COPY to "Copy"
-            "v" -> EditAction.PASTE to "Paste"
+            "x" -> EditAction.CUT_ALL to "Cut$all"
+            "c" -> EditAction.COPY_ALL to "Copy$all"
+            "v" -> EditAction.PASTE_ALL to "Paste$all"
             else -> null
         }
     }

@@ -83,3 +83,18 @@ Owner reference screenshot (local only, `replica/screens/`, push হয়নি
 - Layout math simulation: সব row (10/10/9-wide/bottom) 320/360/393/412/800/1280dp width-এ দুই পাশে সমান 4dp padding-এ fit — cut-off নেই।
 - versionCode 6, versionName 0.4.1।
 - Device test: owner-এর ফোনে বাকি।
+- Actions run 51991389597 — success (commit 0c9305f)। APK 1244047 bytes, sha256 27ce1dc1837b12d2f84455ff133674e535e11e44c3ca48e0ccbe2a437791e4b0। Owner-কে দেওয়ার আগেই নিচের v0.4.2 addition এসেছে, তাই test হবে v0.4.2 দিয়ে (v0.4.1-এর সবকিছু ওতেই আছে)।
+
+## v0.4.2 — long-press x/c/v সব লেখায় (owner addition), 2026-12-27
+
+Owner: "xcv লং প্রেসে সব লেখা কপি কাট করবে"।
+
+- Long-press x = সব select করে Cut, c = সব select করে Copy, v = সব select করে Paste (clipboard দিয়ে সব বদলে যাবে)।
+- কিন্তু আগে থেকেই selection থাকলে শুধু ওই selection-এর উপরই কাজ হবে — selection override হবে না।
+- Popup label: selection না থাকলে "Cut all" / "Copy all" / "Paste all", selection থাকলে শুধু "Cut" / "Copy" / "Paste" (selection অবস্থা service থেকে `onUpdateSelection` দিয়ে view-তে যায়; action-এর সময় service আবার যাচাই করে)।
+- Composing থাকলে আগের মতোই আগে শব্দ commit, তারপর action।
+- খালি field-এ cut/copy কিছু করে না; clipboard খালি থাকলে paste-all selection ছোঁয় না; খালি field-এ paste-all সাধারণ paste-ই করে।
+- Quick-edit panel-এর Cut/Copy/Paste আগের মতোই selection-এর উপর (বদলায়নি)।
+- এটা v0.4.0-র আচরণ বাতিল করে, যেখানে selection ছাড়া cut/copy কিছুই করত না।
+- versionCode 7, versionName 0.4.2।
+- Device test: owner-এর ফোনে বাকি।

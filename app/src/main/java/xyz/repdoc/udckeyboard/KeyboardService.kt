@@ -35,9 +35,12 @@ import net.hasnath.ridmikparser.RidmikParser
  *
  * Long-press x/c/v = Cut/Copy/Paste and the quick-edit panel act via
  * InputConnection. Any composing phonetic word is committed first, so
- * the action applies to real text and the current selection. Cut/Copy
- * with no selection do nothing (select text first, e.g. quick-edit
- * "Select word").
+ * the action applies to real text. Long-press x/c/v with a selection
+ * acts on that selection only; with no selection it selects all text
+ * first (Cut all / Copy all / Paste all — owner instruction, v0.4.2,
+ * superseding v0.4.0 where cut/copy with no selection did nothing).
+ * The quick-edit panel's Cut/Copy/Paste keep acting on the selection
+ * as-is.
  */
 class KeyboardService : InputMethodService(), KeyboardListener {
 
@@ -87,8 +90,23 @@ class KeyboardService : InputMethodService(), KeyboardListener {
             it.refreshFromSettings()
             val enabled = Prefs.enabledLayouts(this)
             if (it.baseMode() !in enabled) it.setMode(enabled.first())
+            it.hasSelection = info != null &&
+                info.initialSelStart >= 0 &&
+                info.initialSelEnd > info.initialSelStart
         }
         captureClipboard()
+    }
+
+    override fun onUpdateSelection(
+        oldSelStart: Int, oldSelEnd: Int,
+        newSelStart: Int, newSelEnd: Int,
+        candidatesStart: Int, candidatesEnd: Int
+    ) {
+        super.onUpdateSelection(
+            oldSelStart, oldSelEnd, newSelStart, newSelEnd,
+            candidatesStart, candidatesEnd
+        )
+        keyboardView?.hasSelection = newSelEnd > newSelStart
     }
 
     override fun onWindowShown() {
@@ -414,13 +432,56 @@ class KeyboardService : InputMethodService(), KeyboardListener {
                 ic.performContextMenuAction(android.R.id.paste)
                 captureClipboard()
             }
+            EditAction.CUT_ALL -> cutCopyPasteAll(ic, android.R.id.cut)
+            EditAction.COPY_ALL -> cutCopyPasteAll(ic, android.R.id.copy)
+            EditAction.PASTE_ALL -> {
+                cutCopyPasteAll(ic, android.R.id.paste)
+                captureClipboard()
+            }
             EditAction.DELETE_WORD -> deleteWord()
             EditAction.SELECT_WORD -> selectWord()
         }
-        if (action != EditAction.COPY) {
+        if (action != EditAction.COPY && action != EditAction.COPY_ALL) {
             lastWord = ""
             keyboardView?.candidates = emptyList()
         }
+    }
+
+    /**
+     * Long-press x/c/v: if the user already has a selection, act on that
+     * selection only; otherwise select all text first, then act (paste
+     * therefore replaces everything). No-ops honestly: empty field for
+     * cut/copy, empty clipboard for paste (selection left untouched).
+     */
+    private fun cutCopyPasteAll(
+        ic: android.view.inputmethod.InputConnection, menuAction: Int
+    ) {
+        val selected = ic.getSelectedText(0)
+        if (!selected.isNullOrEmpty()) {
+            ic.performContextMenuAction(menuAction)
+            return
+        }
+        if (menuAction == android.R.id.paste) {
+            val clip = clipboardManager?.primaryClip
+            val hasText = clip != null && clip.itemCount > 0 &&
+                !clip.getItemAt(0).coerceToText(this).isNullOrEmpty()
+            if (!hasText) return
+        }
+        val extracted = ic.getExtractedText(ExtractedTextRequest(), 0)
+        val text = extracted?.text
+        if (extracted != null && !text.isNullOrEmpty()) {
+            ic.setSelection(
+                extracted.startOffset,
+                extracted.startOffset + text.length
+            )
+        } else if (menuAction != android.R.id.paste) {
+            return // nothing to cut/copy
+        } else {
+            // Empty field: plain paste at the cursor.
+            ic.performContextMenuAction(menuAction)
+            return
+        }
+        ic.performContextMenuAction(menuAction)
     }
 
     private fun sendKey(ic: android.view.inputmethod.InputConnection, code: Int) {
