@@ -2,7 +2,7 @@
 
 > replica-architect ধাপ। ভিত্তি: `recon.md` + `features.csv` (17 screen inferred, 26 feature, 9 flow, 6 entity)।
 > Owner সিদ্ধান্ত 2026-12-26: **Full parity (L)** — core slice নয়।
-> Clean-room: নিজের original code/design/dictionary। Ridmik-এর নাম, logo, theme asset, dictionary/prediction data নেওয়া হবে না।
+> নিজের original code/design। ব্যতিক্রম (owner সিদ্ধান্ত 2026-12-26): phonetic engine হিসেবে open-source **Ridmik Parser** (BSD-3-Clause, Copyright (c) 2012 Shamim Hasnath, `third_party/ridmik-parser/`, commit `2578618`) licence মেনে ব্যবহার হবে। Ridmik Android app proprietary — তার নাম, logo, theme asset, dictionary/prediction data নেওয়া হবে না।
 
 - **প্রকল্প:** **UDC Keyboard** (নাম owner সিদ্ধান্ত 2026-12-26) — বাংলা keyboard IME; public repo `emonbudc/udc-keyboard`; package নাম প্রস্তাবিত `xyz.repdoc.udckeyboard` (owner অনুমোদন বাকি)
 - **কার জন্য:** অযাচাইকৃত / owner সিদ্ধান্ত বাকি (নিজের ব্যবহার / niche / সবার জন্য product) — architecture-এ ধরা হয়েছে offline-first, account ছাড়া; product হলে পরে যোগ হবে
@@ -42,7 +42,8 @@ app/
   keyboard/     Key grid View, touch/gesture (swipe, hold-drag cursor, long-press)
   layouts/      Phonetic, English, Jatiyo, Probhat, symbol, number pad,
                 Arabic, Chakma — প্রতিটা layout = data (keymap), code নয়
-  phonetic/     Roman→বাংলা transliteration engine (যুক্তাক্ষর, কার, রেফ, ং/ঃ handling)
+  phonetic/     Roman→বাংলা transliteration — ভিত্তি Ridmik Parser (BSD-3-Clause,
+                third_party/ridmik-parser/); উপরে নিজের wrapper/candidate স্তর
   suggest/      Suggestion engine: composing candidate, next-word, emoji suggestion,
                 ranking (frequency + recency + user dictionary)
   dictionary/   Built-in wordlist (নিজের তৈরি), user dictionary, contact suggestion

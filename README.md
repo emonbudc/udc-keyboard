@@ -2,7 +2,7 @@
 
 বাংলা Android keyboard (IME) — phonetic (Roman → বাংলা), Jatiyo ও Probhat fixed layout, English, suggestion, emoji, voice, clipboard, theme ও settings।
 
-Clean-room পদ্ধতিতে নিজের original code, design ও dictionary দিয়ে তৈরি হচ্ছে। অন্য কোনো keyboard app-এর code, asset, logo বা dictionary data ব্যবহার করা হয়নি।
+নিজের original code ও design দিয়ে তৈরি হচ্ছে। Phonetic engine হিসেবে open-source **Ridmik Parser** (BSD-3-Clause, Copyright (c) 2012 Shamim Hasnath) licence মেনে ব্যবহার করা হয়েছে — বিস্তারিত `THIRD_PARTY_NOTICES.md`-এ। অন্য কোনো keyboard app-এর proprietary code, asset, logo বা dictionary data ব্যবহার করা হয়নি।
 
 ## অবস্থা
 
