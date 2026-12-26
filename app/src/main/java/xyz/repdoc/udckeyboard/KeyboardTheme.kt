@@ -61,6 +61,9 @@ object Prefs {
     // Phase 4
     const val KEY_NUMBER_ROW = "number_row"
 
+    // v0.5.0 emoji panel: recent emoji, most-recent-first, newline-joined
+    const val KEY_RECENT_EMOJI = "recent_emoji"
+
     fun prefs(context: android.content.Context) =
         context.getSharedPreferences(NAME, android.content.Context.MODE_PRIVATE)
 

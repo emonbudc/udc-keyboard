@@ -7,7 +7,7 @@ Probhat layout,Typing,should,yes,partial,"v0.3.0: xkb bd(probhat)/in(ben_probhat
 Word suggestion while composing,Suggestion,must,yes,partial,"v0.3.0: strip shows parser conversion + learned words + 25k Bangla dictionary (CC BY 4.0, Leipzig via aosp-dictionaries) + own 370-word list, tap commits; device test pending"
 Next word suggestion,Suggestion,should,yes,partial,"v0.4.0: after word+space in phonetic, strip shows user-learned bigrams then bundled bigram pairs for 7543 words (CC BY 4.0, Leipzig via aosp-dictionaries); device test pending"
 Emoji in suggestions,Suggestion,could,yes,no,Play feature 7
-Full emoji panel,Emoji,should,yes,partial,"v0.1.0 slice: small common-emoji grid only, no categories/recent"
+Full emoji panel,Emoji,should,yes,partial,"v0.5.0: Recent (on-phone, cap 60) + 9 categories, 1527 own-curated Unicode emoji, scrollable grid, skin-tone variants on long-press, ABC/backspace bottom bar; no GIF/sticker (needs internet content), no emoji search yet; device test pending"
 Continuous voice typing,Voice,should,yes,no,Play feature 4; needs mic+internet permission
 Themes + theme store,Theme,should,yes,partial,"v0.1.0 slice: light default + dark-navy toggle only, no store"
 Theme builder (custom/photo theme),Theme,could,yes,no,Official site; own implementation only

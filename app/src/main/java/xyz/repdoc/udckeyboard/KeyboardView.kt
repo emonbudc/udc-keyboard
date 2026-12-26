@@ -146,6 +146,14 @@ class KeyboardView(context: Context) : View(context) {
     private var panelClearRect = RectF()
     private var quickButtons: List<Triple<EditAction, String, RectF>> = emptyList()
 
+    // Emoji panel state (v0.5.0). Category 0 = Recent, 1..9 = EmojiData.
+    private var emojiCategory = 1
+    private var emojiScroll = 0f
+    private var emojiScrollAtDown = 0f
+    private var emojiMoved = false
+    private var emojiVariants: List<String>? = null
+    private var emojiLongPressRunnable: Runnable? = null
+
     private fun dp(v: Float): Float = v * resources.displayMetrics.density
     private fun sp(v: Float): Float = v * resources.displayMetrics.scaledDensity
     private fun prefs() = Prefs.prefs(context)
@@ -158,6 +166,13 @@ class KeyboardView(context: Context) : View(context) {
         }
         shiftState = ShiftState.OFF
         mode = newMode
+        if (newMode == LayoutMode.EMOJI) {
+            // Open on Recent when there is any, else Smileys.
+            emojiCategory = if (recentEmoji().isNotEmpty()) 0 else 1
+            emojiScroll = 0f
+            emojiVariants = null
+            candidates = emptyList()
+        }
         requestLayout()
         invalidate()
     }
@@ -329,15 +344,295 @@ class KeyboardView(context: Context) : View(context) {
         )
     }
 
-    private fun emojiRows(): List<List<Key>> {
-        val emojis = listOf(
-            "😀", "😁", "😂", "🤣", "😊", "😍", "😘", "😎", "🤔", "😴",
-            "😢", "😭", "😡", "👍", "👎", "🙏", "👏", "🔥", "❤️", "💔",
-            "🎉", "🌹", "☀️", "🌙", "⭐", "✅", "❌", "⏰", "📱", "💰"
-        )
-        val rows = emojis.chunked(10).map { chunk -> chunk.map { Key(it) } }.toMutableList()
-        rows.add(bottomRow())
-        return rows
+    // ---- emoji panel (v0.5.0) ------------------------------------------
+    // Full panel replacing the whole keyboard surface: category tab bar
+    // on top (Recent + nine fixed categories from EmojiData), scrollable
+    // grid, bottom bar with ABC and backspace. Own colours from the
+    // theme; only the functional structure follows the owner's reference.
+    // No GIF/sticker tabs — those need internet content, and the app has
+    // no internet permission. No emoji search (no keyword map yet).
+
+    private fun recentEmoji(): List<String> =
+        prefs().getString(Prefs.KEY_RECENT_EMOJI, "")
+            ?.split("\n")?.filter { it.isNotEmpty() } ?: emptyList()
+
+    private fun recordRecentEmoji(emoji: String) {
+        val updated = (listOf(emoji) + recentEmoji()).distinct().take(60)
+        prefs().edit().putString(Prefs.KEY_RECENT_EMOJI, updated.joinToString("\n")).apply()
+    }
+
+    private fun emojiList(): List<String> =
+        if (emojiCategory == 0) recentEmoji()
+        else EmojiData.categories[emojiCategory - 1].emojis
+
+    private fun emojiCategoryName(): String =
+        if (emojiCategory == 0) "Recent"
+        else EmojiData.categories[emojiCategory - 1].name
+
+    private val emojiTabH: Float get() = dp(44f)
+    private val emojiBottomH: Float get() = dp(52f)
+    private fun emojiCols(): Int = (width / dp(40f)).toInt().coerceIn(7, 16)
+    private fun emojiCellW(): Float = width.toFloat() / emojiCols()
+    private fun emojiCellH(): Float =
+        dp(if (resources.configuration.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE) 40f else 48f)
+
+    private fun emojiMaxScroll(): Float {
+        val rows = (emojiList().size + emojiCols() - 1) / emojiCols()
+        val gridH = height - emojiTabH - emojiBottomH
+        return maxOf(0f, rows * emojiCellH() - gridH)
+    }
+
+    private fun drawEmojiPanel(canvas: Canvas) {
+        val tabH = emojiTabH
+        val bottomH = emojiBottomH
+        val gridTop = tabH
+        val gridBottom = height - bottomH
+        // Category tab bar: Recent (clock) + fixed category icons.
+        paint.color = theme.suggestionBg
+        canvas.drawRect(0f, 0f, width.toFloat(), tabH, paint)
+        val tabCount = EmojiData.categories.size + 1
+        val tabW = width.toFloat() / tabCount
+        for (i in 0 until tabCount) {
+            val cx = tabW * i + tabW / 2f
+            val selected = i == emojiCategory
+            textPaint.textSize = sp(19f)
+            textPaint.alpha = if (selected) 255 else 120
+            if (i == 0) {
+                textPaint.color = if (selected) theme.accent else theme.textSecondary
+                val ty = tabH / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
+                canvas.drawText("◷", cx, ty, textPaint)
+            } else {
+                val ty = tabH / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
+                canvas.drawText(EmojiData.categories[i - 1].icon, cx, ty, textPaint)
+            }
+            if (selected) {
+                paint.color = theme.accent
+                canvas.drawRect(tabW * i + dp(6f), tabH - dp(3f),
+                    tabW * (i + 1) - dp(6f), tabH, paint)
+            }
+        }
+        textPaint.alpha = 255
+
+        // Scrollable grid.
+        val list = emojiList()
+        emojiScroll = emojiScroll.coerceIn(0f, emojiMaxScroll())
+        if (list.isEmpty()) {
+            textPaint.color = theme.textSecondary
+            textPaint.textSize = sp(14f)
+            val cy = gridTop + dp(52f)
+            canvas.drawText("No recent emoji yet.", width / 2f, cy, textPaint)
+            canvas.drawText("Emoji you use will appear here.",
+                width / 2f, cy + dp(22f), textPaint)
+        } else {
+            val cols = emojiCols()
+            val cellW = emojiCellW()
+            val cellH = emojiCellH()
+            canvas.save()
+            canvas.clipRect(0f, gridTop, width.toFloat(), gridBottom)
+            textPaint.textSize = sp(25f)
+            val firstRow = (emojiScroll / cellH).toInt()
+            val lastRow = ((emojiScroll + (gridBottom - gridTop)) / cellH).toInt() + 1
+            for (row in firstRow..lastRow) {
+                val top = gridTop + row * cellH - emojiScroll
+                for (col in 0 until cols) {
+                    val idx = row * cols + col
+                    if (idx >= list.size) break
+                    val cx = col * cellW + cellW / 2f
+                    val ty = top + cellH / 2f -
+                        (textPaint.descent() + textPaint.ascent()) / 2f
+                    canvas.drawText(list[idx], cx, ty, textPaint)
+                }
+            }
+            canvas.restore()
+            // Thin scroll indicator on the right edge when content overflows.
+            val maxScroll = emojiMaxScroll()
+            if (maxScroll > 0f) {
+                val gridH = gridBottom - gridTop
+                val contentH = gridH + maxScroll
+                val thumbH = gridH * gridH / contentH
+                val thumbTop = gridTop + (gridH - thumbH) * (emojiScroll / maxScroll)
+                paint.color = theme.keyFunctionBg
+                canvas.drawRoundRect(
+                    RectF(width - dp(5f), thumbTop, width - dp(2f), thumbTop + thumbH),
+                    dp(1.5f), dp(1.5f), paint
+                )
+            }
+        }
+
+        // Skin-tone variant bar (long-press a hand/person emoji).
+        emojiVariants?.let { variants ->
+            val cell = dp(48f)
+            val barW = cell * variants.size
+            val left = (width - barW) / 2f
+            val top = gridBottom - cell - dp(8f)
+            val rect = RectF(left, top, left + barW, top + cell)
+            paint.color = theme.keyBg
+            canvas.drawRoundRect(rect, dp(12f), dp(12f), paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dp(1.5f)
+            paint.color = theme.accent
+            canvas.drawRoundRect(rect, dp(12f), dp(12f), paint)
+            paint.style = Paint.Style.FILL
+            textPaint.textSize = sp(25f)
+            variants.forEachIndexed { i, emoji ->
+                val cx = left + cell * i + cell / 2f
+                val ty = top + cell / 2f -
+                    (textPaint.descent() + textPaint.ascent()) / 2f
+                canvas.drawText(emoji, cx, ty, textPaint)
+            }
+        }
+
+        // Bottom bar: ABC back to the previous layout, category name in
+        // the middle, backspace at the right (long-press repeats).
+        val bottomTop = height - bottomH
+        paint.color = theme.suggestionBg
+        canvas.drawRect(0f, bottomTop, width.toFloat(), height.toFloat(), paint)
+        val ty = bottomTop + bottomH / 2f -
+            (textPaint.descent() + textPaint.ascent()) / 2f
+        textPaint.color = theme.text
+        textPaint.textSize = sp(16f)
+        textPaint.isFakeBoldText = true
+        canvas.drawText("ABC", dp(44f), ty, textPaint)
+        textPaint.isFakeBoldText = false
+        textPaint.color = theme.textSecondary
+        textPaint.textSize = sp(13f)
+        canvas.drawText(emojiCategoryName(), width / 2f, ty, textPaint)
+        textPaint.color = theme.text
+        textPaint.textSize = sp(20f)
+        canvas.drawText("⌫", width - dp(44f), ty, textPaint)
+    }
+
+    /** Emoji index at a point in the grid, or null outside / past the end. */
+    private fun emojiAt(x: Float, y: Float): String? {
+        val gridTop = emojiTabH
+        val gridBottom = height - emojiBottomH
+        if (y < gridTop || y >= gridBottom) return null
+        val col = (x / emojiCellW()).toInt()
+        if (col < 0 || col >= emojiCols()) return null
+        val row = ((y - gridTop + emojiScroll) / emojiCellH()).toInt()
+        val idx = row * emojiCols() + col
+        return emojiList().getOrNull(idx)
+    }
+
+    private fun commitEmoji(emoji: String) {
+        keyFeedback()
+        recordRecentEmoji(emoji)
+        emojiVariants = null
+        listener?.onChar(emoji)
+        invalidate()
+    }
+
+    private fun emojiTouch(event: MotionEvent): Boolean {
+        val tabH = emojiTabH
+        val bottomTop = height - emojiBottomH
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.x
+                downY = event.y
+                emojiMoved = false
+                longPressFired = false
+                emojiScrollAtDown = emojiScroll
+                val longPressMs = prefs().getInt(Prefs.KEY_LONG_PRESS_MS, 300).toLong()
+                // Backspace (bottom right): long-press repeats.
+                if (event.y >= bottomTop && event.x >= width - dp(88f)) {
+                    val runnable = object : Runnable {
+                        override fun run() {
+                            longPressFired = true
+                            listener?.onBackspace()
+                            handler.postDelayed(this, 60)
+                        }
+                    }
+                    emojiLongPressRunnable = runnable
+                    handler.postDelayed(runnable, longPressMs)
+                    return true
+                }
+                // Long-press a tone-capable emoji: skin-tone variants.
+                val emoji = emojiAt(event.x, event.y)
+                if (emoji != null && emoji in EmojiData.skinToneBases) {
+                    val runnable = Runnable {
+                        if (!emojiMoved) {
+                            longPressFired = true
+                            keyFeedback()
+                            emojiVariants = EmojiData.variants(emoji)
+                            invalidate()
+                        }
+                    }
+                    emojiLongPressRunnable = runnable
+                    handler.postDelayed(runnable, longPressMs)
+                }
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dy = event.y - downY
+                if (abs(dy) > dp(10f) && downY >= tabH && downY < bottomTop) {
+                    emojiMoved = true
+                    emojiLongPressRunnable?.let { handler.removeCallbacks(it) }
+                    emojiScroll = (emojiScrollAtDown - dy)
+                        .coerceIn(0f, emojiMaxScroll())
+                    invalidate()
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                emojiLongPressRunnable?.let { handler.removeCallbacks(it) }
+                emojiLongPressRunnable = null
+                if (emojiMoved) return true
+                val x = event.x
+                val y = event.y
+                // Variant bar first.
+                emojiVariants?.let { variants ->
+                    val cell = dp(48f)
+                    val barW = cell * variants.size
+                    val left = (width - barW) / 2f
+                    val top = bottomTop - cell - dp(8f)
+                    if (x >= left && x < left + barW && y >= top && y < top + cell) {
+                        commitEmoji(variants[((x - left) / cell).toInt()])
+                        return true
+                    }
+                    // Tap anywhere else just dismisses the variant bar.
+                    emojiVariants = null
+                    invalidate()
+                    return true
+                }
+                when {
+                    y < tabH -> {
+                        val tabCount = EmojiData.categories.size + 1
+                        val idx = (x / (width.toFloat() / tabCount)).toInt()
+                            .coerceIn(0, tabCount - 1)
+                        if (idx != emojiCategory) {
+                            emojiCategory = idx
+                            emojiScroll = 0f
+                            keyFeedback()
+                            invalidate()
+                        }
+                    }
+                    y >= bottomTop -> {
+                        when {
+                            x < dp(88f) -> setMode(previousMode)
+                            x >= width - dp(88f) -> {
+                                if (!longPressFired) {
+                                    keyFeedback()
+                                    listener?.onBackspace()
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        if (!longPressFired) {
+                            emojiAt(x, y)?.let { commitEmoji(it) }
+                        }
+                    }
+                }
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                emojiLongPressRunnable?.let { handler.removeCallbacks(it) }
+                emojiLongPressRunnable = null
+                return true
+            }
+        }
+        return true
     }
 
     private fun bottomRow(symbolMode: Boolean = false): List<Key> {
@@ -354,14 +649,16 @@ class KeyboardView(context: Context) : View(context) {
         )
     }
 
+    private fun rowsFor(m: LayoutMode): List<List<Key>> = when (m) {
+        LayoutMode.PHONETIC, LayoutMode.ENGLISH -> letterRows()
+        LayoutMode.JATIYO -> jatiyoRows()
+        LayoutMode.PROBHAT -> probhatRows()
+        LayoutMode.SYMBOLS -> symbolRows()
+        LayoutMode.EMOJI -> emptyList() // emoji panel draws itself
+    }
+
     private fun rows(): List<List<Key>> {
-        val base = when (mode) {
-            LayoutMode.PHONETIC, LayoutMode.ENGLISH -> letterRows()
-            LayoutMode.JATIYO -> jatiyoRows()
-            LayoutMode.PROBHAT -> probhatRows()
-            LayoutMode.SYMBOLS -> symbolRows()
-            LayoutMode.EMOJI -> emojiRows()
-        }
+        val base = rowsFor(mode)
         val numberRowOn = prefs().getBoolean(Prefs.KEY_NUMBER_ROW, false)
         return if (numberRowOn && mode != LayoutMode.SYMBOLS && mode != LayoutMode.EMOJI) {
             listOf(numberRow()) + base
@@ -374,7 +671,13 @@ class KeyboardView(context: Context) : View(context) {
             android.content.res.Configuration.ORIENTATION_LANDSCAPE
         val keyH = dp(if (landscape) 40f else 52f)
         val stripH = dp(44f)
-        val height = (stripH + rows().size * (keyH + dp(4f)) + dp(8f)).toInt()
+        // Emoji panel keeps exactly the height of the layout it replaced
+        // (including the optional number row), so nothing jumps.
+        val rowCount = if (mode == LayoutMode.EMOJI) {
+            val numberRowOn = prefs().getBoolean(Prefs.KEY_NUMBER_ROW, false)
+            rowsFor(previousMode).size + if (numberRowOn) 1 else 0
+        } else rows().size
+        val height = (stripH + rowCount * (keyH + dp(4f)) + dp(8f)).toInt()
         setMeasuredDimension(width, height)
     }
 
@@ -664,6 +967,10 @@ class KeyboardView(context: Context) : View(context) {
         super.onDraw(canvas)
         layoutKeys()
         canvas.drawColor(theme.keyboardBg)
+        if (mode == LayoutMode.EMOJI) {
+            drawEmojiPanel(canvas)
+            return
+        }
         drawStrip(canvas)
 
         if (panel != Panel.NONE) {
@@ -903,6 +1210,7 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (mode == LayoutMode.EMOJI) return emojiTouch(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = event.x
@@ -1075,6 +1383,7 @@ class KeyboardView(context: Context) : View(context) {
         cursorRunnable?.let { handler.removeCallbacks(it) }
         popupRunnable?.let { handler.removeCallbacks(it) }
         panelLongPressRunnable?.let { handler.removeCallbacks(it) }
+        emojiLongPressRunnable?.let { handler.removeCallbacks(it) }
         super.onDetachedFromWindow()
     }
 }

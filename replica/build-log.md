@@ -99,3 +99,17 @@ Owner: "xcv লং প্রেসে সব লেখা কপি কাট �
 - versionCode 7, versionName 0.4.2।
 - Device test: owner-এর ফোনে বাকি।
 - Actions run 51991712827 — success (commit 4704e86)। APK 1244719 bytes, sha256 89a338b240f0c3da6280015de490eb4e3bf4a917a8366a46d3a17c67b15a33fd।
+
+## v0.5.0 — full emoji panel (owner reference), 2026-12-27
+
+Owner reference screenshot (local only, `replica/screens/reference-emoji.jpg`, push হয়নি) দেখে "ইমুজি" — পুরো emoji panel চাই। শুধু functional structure নেওয়া হয়েছে, রঙ/theme নিজের (light default, dark-navy option)।
+
+- ছোট 30-emoji grid বাতিল। নতুন panel পুরো keyboard surface জুড়ে: উপরে category tab bar (Recent ◷ + 9 category icon, selected-এ accent underline), মাঝে scrollable grid, নিচে bottom bar (ABC = আগের layout-এ ফেরা, মাঝে category নাম English-এ, ডানে ⌫ backspace — long-press-এ repeat)।
+- Emoji data নিজের সাজানো (`EmojiData.kt`): standard Unicode codepoint, কোনো bundled image বা বাইরের dataset নয়, system emoji font render করে। মোট **1,527টা** fixed emoji — Smileys 126, People 313, Animals & nature 195, Food & drink 124, Activities 85, Travel & places 125, Objects 218, Symbols 247, Flags 94 (🇧🇩 সবার আগে)। Category-র ভেতরে duplicate নেই (script দিয়ে যাচাই)।
+- Recent: SharedPreferences-এ (শুধু ফোনে), most-recent-first, dedupe, সর্বোচ্চ 60টা। Panel খোলে Recent-এ (থাকলে), নইলে Smileys-এ। Recent খালি থাকলে English empty-state লেখা।
+- Grid: portrait-এ ~9 column (width অনুযায়ী 7–16), vertical scroll, ডান ধারে scroll indicator। Tap = emoji commit + recent-এ যোগ। Panel-এর height আগের layout-এর সমানই (number row on থাকলেও) — খুললে/বন্ধে লাফ নেই। Layout math simulation: 320–1280dp width-এ tab/grid/variant bar fit, cut-off নেই।
+- Skin tone: হাত/মানুষ emoji (101টা base) long-press করলে variant bar আসে — মূল emoji + 5টা tone, tap-এ commit। ZWJ sequence-এ tone variant নেই (শুধু single-codepoint base)।
+- Backspace এখন পুরো emoji একবারে মোছে (surrogate pair, skin-tone, ❤️-এর variation selector, ZWJ sequence, flag জোড়া, keycap) — আগে অর্ধেক surrogate থেকে যেতে পারত। বাংলা অক্ষর/কার আগের মতোই এক codepoint করে মোছে।
+- **হয়নি (সৎ):** GIF/sticker tab নেই — ওগুলোর জন্য internet content লাগে, app-এ internet permission নেই, ভুয়া tab দেওয়া হয়নি। Emoji search নেই (keyword map এখনো বানানো হয়নি)। Toolbar-এ আলাদা emoji icon নেই — bottom row-র ☺ button থেকেই panel খোলে (physical keyboard Alt-ও আগের মতো)।
+- versionCode 8, versionName 0.5.0।
+- Device test: owner-এর ফোনে বাকি।

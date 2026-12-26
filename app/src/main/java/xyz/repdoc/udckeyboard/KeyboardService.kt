@@ -243,13 +243,57 @@ class KeyboardService : InputMethodService(), KeyboardListener {
             // Deleting past the space ends the next-word context.
             lastWord = ""
             keyboardView?.candidates = emptyList()
-            val before = ic.getTextBeforeCursor(1, 0)
+            val before = ic.getTextBeforeCursor(32, 0)
             if (!before.isNullOrEmpty()) {
-                ic.deleteSurroundingText(1, 0)
+                ic.deleteSurroundingText(graphemeLengthBefore(before), 0)
             } else {
                 sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
             }
         }
+    }
+
+    /**
+     * Length (UTF-16 units) of the last grapheme-ish cluster in [text]:
+     * a whole emoji — surrogate pair, skin-tone modifier, variation
+     * selector, ZWJ sequence, flag (regional-indicator pair) or keycap —
+     * is deleted in one backspace instead of leaving half a surrogate.
+     * Plain text (Bangla letters, kar signs) deletes one codepoint,
+     * which for a kar sign is the sign alone, as before.
+     */
+    private fun graphemeLengthBefore(text: CharSequence): Int {
+        var end = text.length
+        var total = 0
+        while (end > 0) {
+            val cp = Character.codePointBefore(text, end)
+            val len = Character.charCount(cp)
+            total += len
+            end -= len
+            when {
+                // Joiners/modifiers attach to the previous codepoint.
+                cp == 0x200D || cp == 0xFE0F || cp == 0x20E3 ||
+                    cp in 0x1F3FB..0x1F3FF -> continue
+                // Regional indicator: a flag is a pair.
+                cp in 0x1F1E6..0x1F1FF -> {
+                    if (end > 0) {
+                        val prev = Character.codePointBefore(text, end)
+                        if (prev in 0x1F1E6..0x1F1FF) {
+                            total += Character.charCount(prev)
+                        }
+                    }
+                    return total
+                }
+                else -> {
+                    // ZWJ before this codepoint means the cluster continues.
+                    if (end > 0 && Character.codePointBefore(text, end) == 0x200D) {
+                        total += 1
+                        end -= 1
+                        continue
+                    }
+                    return total
+                }
+            }
+        }
+        return total.coerceAtLeast(1)
     }
 
     override fun onSpace() {
