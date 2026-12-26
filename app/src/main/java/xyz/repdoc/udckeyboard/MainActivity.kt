@@ -2,6 +2,7 @@ package xyz.repdoc.udckeyboard
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.pm.PackageManager
 import android.content.Context
 import android.content.Intent
@@ -99,6 +100,8 @@ class MainActivity : Activity() {
     private lateinit var statusTitle: TextView
     private lateinit var statusSub: TextView
     private lateinit var setupBox: LinearLayout
+    private lateinit var step1Text: TextView
+    private lateinit var step1Button: Button
     private lateinit var learnedSub: TextView
     private lateinit var learnedDb: LearnedWordsDb
     private lateinit var scrollView: ScrollView
@@ -157,6 +160,7 @@ class MainActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(56) // UX audit: comfortable tap target
         }
         row.addView(iconTile(icon))
         val texts = LinearLayout(this).apply {
@@ -175,7 +179,7 @@ class MainActivity : Activity() {
                 textSize = 20f
                 setTextColor(secondary)
                 gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(dp(28), dp(40))
+                layoutParams = LinearLayout.LayoutParams(dp(36), dp(48))
             })
         }
         return row
@@ -196,6 +200,7 @@ class MainActivity : Activity() {
         background = roundedBg(accent, 16f)
         stateListAnimator = null
         setPadding(dp(14), dp(10), dp(14), dp(10))
+        minimumHeight = dp(52)
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
@@ -265,12 +270,14 @@ class MainActivity : Activity() {
         statusRow.addView(statusTexts)
         statusCard.addView(statusRow)
         setupBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        setupBox.addView(subText(
+        step1Text = subText(
             "Step 1 — Open Settings and enable UDC Keyboard."
-        ).apply { setPadding(0, dp(12), 0, 0) })
-        setupBox.addView(actionButton("Open Settings to enable") {
+        ).apply { setPadding(0, dp(12), 0, 0) }
+        setupBox.addView(step1Text)
+        step1Button = actionButton("Open Settings to enable") {
             startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
-        })
+        }
+        setupBox.addView(step1Button)
         setupBox.addView(subText(
             "Step 2 — Pick UDC Keyboard as the default keyboard."
         ).apply { setPadding(0, dp(12), 0, 0) })
@@ -285,7 +292,7 @@ class MainActivity : Activity() {
         val settingsCard = card()
         settingsCard.addView(headerRow(
             IconView.Kind.KEYBOARD, "Keyboard Settings",
-            "Open settings to manage UDC Keyboard.", "›"
+            "Layouts, theme and keyboard height below.", "›"
         ))
         settingsCard.setOnClickListener {
             scrollView.post {
@@ -312,7 +319,7 @@ class MainActivity : Activity() {
                 InputType.TYPE_TEXT_FLAG_MULTI_LINE
             textSize = 16f
             setTextColor(navy)
-            setHintTextColor(Color.parseColor("#7A8AA5"))
+            setHintTextColor(Color.parseColor("#5A6B84")) // 5.42:1 on white (was 3.50:1)
             background = null
             setPadding(dp(10), dp(6), dp(6), dp(6))
             minLines = 1
@@ -330,7 +337,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             background = roundedBg(iconTileBg, 16f)
             contentDescription = "Clear the test field"
-            layoutParams = LinearLayout.LayoutParams(dp(46), dp(42))
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
             setOnClickListener {
                 if (testField.text.isNotEmpty()) {
                     testField.text.clear()
@@ -376,7 +383,9 @@ class MainActivity : Activity() {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(4), 0, dp(4))
+                setPadding(0, dp(6), 0, dp(6))
+                minimumHeight = dp(56)
+                isClickable = true
             }
             if (glyph != null) {
                 row.addView(TextView(this).apply {
@@ -409,10 +418,13 @@ class MainActivity : Activity() {
             val toggle = ToggleView(this, accent).apply {
                 isChecked = initial
                 contentDescription = label
-                layoutParams = LinearLayout.LayoutParams(dp(52), dp(32))
+                // 48dp tall touch area; the track itself is drawn 32dp.
+                layoutParams = LinearLayout.LayoutParams(dp(56), dp(48))
                 onToggle = { checked -> onChange(checked) }
             }
             row.addView(toggle)
+            // UX audit: the whole row toggles, not just the switch.
+            row.setOnClickListener { toggle.performClick() }
             parent.addView(row)
             return toggle
         }
@@ -477,12 +489,18 @@ class MainActivity : Activity() {
                 KeyboardTheme.THEME_LIGHT
             }
         val themeChecks = mutableListOf<TextView>()
+        val themeRows = mutableListOf<LinearLayout>()
         themeOptions.forEach { (value, label) ->
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(4), dp(8), dp(4), dp(8))
+                setPadding(dp(8), dp(12), dp(8), dp(12))
+                minimumHeight = dp(56)
                 isClickable = true
+                contentDescription = "Theme: $label"
+                if (value == savedTheme) {
+                    background = roundedBg(iconTileBg, 16f)
+                }
             }
             val theme = KeyboardTheme.byName(value)
             row.addView(View(this).apply {
@@ -513,10 +531,13 @@ class MainActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
             }
             themeChecks.add(check)
+            themeRows.add(row)
             row.addView(check)
             row.setOnClickListener {
                 prefs.edit().putString(Prefs.KEY_THEME, value).apply()
                 themeChecks.forEach { it.text = "" }
+                themeRows.forEach { it.background = null }
+                row.background = roundedBg(iconTileBg, 16f)
                 check.text = "✓"
                 Toast.makeText(
                     this, "Theme saved — reopen the keyboard to see it.",
@@ -534,9 +555,24 @@ class MainActivity : Activity() {
         }
         showHeight(Prefs.heightPercent(this))
         keyboardCard.addView(heightLabel)
+        // Live preview: a key-row bar that grows/shrinks with the slider,
+        // so the percent means something before reopening the keyboard.
+        val heightPreview = View(this).apply {
+            background = roundedBg(Color.parseColor("#C9D2EA"), 14f)
+            contentDescription = "Keyboard height preview"
+        }
+        fun showPreview(percent: Int) {
+            val h = (52f * percent / 100f).toInt()
+            heightPreview.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(h)
+            ).apply { topMargin = dp(8) }
+        }
+        showPreview(Prefs.heightPercent(this))
+        keyboardCard.addView(heightPreview)
         keyboardCard.addView(SeekBar(this).apply {
             max = 35
             progress = Prefs.heightPercent(this@MainActivity) - 85
+            minimumHeight = dp(48)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -547,6 +583,7 @@ class MainActivity : Activity() {
                 ) {
                     val percent = 85 + progress
                     showHeight(percent)
+                    showPreview(percent)
                     if (fromUser) {
                         prefs.edit()
                             .putInt(Prefs.KEY_HEIGHT_PERCENT, percent).apply()
@@ -589,7 +626,7 @@ class MainActivity : Activity() {
             textSize = 20f
             setTextColor(secondary)
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(dp(28), dp(40))
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(48))
         }
         learnedHeader.addView(learnedChevron)
         learnedCard.addView(learnedHeader)
@@ -598,8 +635,19 @@ class MainActivity : Activity() {
                 "and appear in the suggestion strip while you type."
         ).apply { setPadding(0, dp(10), 0, 0) })
         learnedBox.addView(actionButton("Clear learned words") {
-            learnedDb.clear()
-            refreshLearned()
+            // Destructive and irreversible: confirm first.
+            AlertDialog.Builder(this)
+                .setTitle("Clear learned words?")
+                .setMessage(
+                    "All words learned from your typing will be deleted " +
+                        "from this phone. This cannot be undone."
+                )
+                .setPositiveButton("Clear") { _, _ ->
+                    learnedDb.clear()
+                    refreshLearned()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
         })
         learnedCard.addView(learnedBox)
         learnedHeader.setOnClickListener {
@@ -645,6 +693,7 @@ class MainActivity : Activity() {
                 setSelection(currentIndex, false)
                 background = roundedBg(Color.parseColor("#EEF4FD"), 12f, cardBorder)
                 setPadding(dp(12), dp(8), dp(12), dp(8))
+                minimumHeight = dp(48)
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
@@ -781,7 +830,7 @@ class MainActivity : Activity() {
         }
         aboutCard.addView(aboutHeader)
         aboutBox.addView(subText(
-            "UDC Keyboard v0.6.0 — typing is offline. Permissions: " +
+            "UDC Keyboard v0.6.1 — typing is offline. Permissions: " +
                 "vibration for keypress feedback, and microphone only " +
                 "while you dictate with the mic button (recognition is " +
                 "done by the phone's speech engine, which may work " +
@@ -877,6 +926,10 @@ class MainActivity : Activity() {
                 statusTitle.text = "Almost there"
                 statusSub.text = "Keyboard is enabled — now choose it as default in step 2."
                 setupBox.visibility = View.VISIBLE
+                // Step 1 is done: say so and hide its button instead of
+                // offering the same action again.
+                step1Text.text = "Step 1 — Done, UDC Keyboard is enabled."
+                step1Button.visibility = View.GONE
             }
             else -> {
                 statusCard.background =
@@ -884,6 +937,8 @@ class MainActivity : Activity() {
                 statusTitle.text = "Set up UDC Keyboard"
                 statusSub.text = "Keyboard is not enabled yet — start with step 1."
                 setupBox.visibility = View.VISIBLE
+                step1Text.text = "Step 1 — Open Settings and enable UDC Keyboard."
+                step1Button.visibility = View.VISIBLE
             }
         }
         if (::learnedSub.isInitialized) refreshLearned()
@@ -908,16 +963,20 @@ private class ToggleView(context: Context, private val accent: Int) : View(conte
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val h = height.toFloat()
-        val w = width.toFloat()
+        // Track is 52x32dp centred in the (taller) touch area.
+        val density = resources.displayMetrics.density
+        val h = minOf(height.toFloat(), 32f * density)
+        val w = minOf(width.toFloat(), 52f * density)
+        val left = (width - w) / 2f
+        val top = (height - h) / 2f
         paint.color = if (isChecked) accent else Color.parseColor("#C7D2E4")
-        canvas.drawRoundRect(RectF(0f, 0f, w, h), h / 2f, h / 2f, paint)
+        canvas.drawRoundRect(RectF(left, top, left + w, top + h), h / 2f, h / 2f, paint)
         val knobR = h / 2f - h * 0.09f
-        val knobX = if (isChecked) w - h / 2f else h / 2f
+        val knobX = if (isChecked) left + w - h / 2f else left + h / 2f
         paint.color = Color.argb(50, 11, 20, 36)
-        canvas.drawCircle(knobX, h / 2f + h * 0.04f, knobR, paint)
+        canvas.drawCircle(knobX, top + h / 2f + h * 0.04f, knobR, paint)
         paint.color = Color.WHITE
-        canvas.drawCircle(knobX, h / 2f, knobR, paint)
+        canvas.drawCircle(knobX, top + h / 2f, knobR, paint)
     }
 }
 

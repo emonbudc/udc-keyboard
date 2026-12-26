@@ -62,6 +62,13 @@ class KeyboardService : InputMethodService(), KeyboardListener {
     /** Last word committed in phonetic mode; drives next-word candidates. */
     private var lastWord: String = ""
 
+    /**
+     * UX audit: password fields get no composing/suggestions/voice/
+     * clipboard panel (typing goes straight in, English first), and
+     * number/phone/date fields open on the symbol layer.
+     */
+    private var sensitiveField: Boolean = false
+
     private var clipboardManager: ClipboardManager? = null
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
         captureClipboard()
@@ -95,13 +102,34 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         super.onStartInputView(info, restarting)
         composing.clear()
         lastWord = ""
+        sensitiveField = isPasswordField(info)
         keyboardView?.let {
             applyTheme(it)
             it.closePanel()
             it.candidates = emptyList()
+            it.voiceListening = false
+            it.voiceText = ""
             it.refreshFromSettings()
             val enabled = Prefs.enabledLayouts(this)
-            if (it.baseMode() !in enabled) it.setMode(enabled.first())
+            it.banglaEnabled = enabled.any { m -> m != LayoutMode.ENGLISH }
+            it.englishEnabled = LayoutMode.ENGLISH in enabled
+            it.enterActionLabel = enterActionLabel(info)
+            val inputClass = (info?.inputType ?: 0) and InputType.TYPE_MASK_CLASS
+            when {
+                sensitiveField -> it.setMode(
+                    if (LayoutMode.ENGLISH in enabled) LayoutMode.ENGLISH
+                    else enabled.first()
+                )
+                inputClass == InputType.TYPE_CLASS_NUMBER ||
+                    inputClass == InputType.TYPE_CLASS_PHONE ||
+                    inputClass == InputType.TYPE_CLASS_DATETIME -> {
+                    if (it.baseMode() !in enabled) it.setMode(enabled.first())
+                    it.setMode(LayoutMode.SYMBOLS)
+                }
+                it.baseMode() !in enabled -> it.setMode(enabled.first())
+                it.mode == LayoutMode.SYMBOLS || it.mode == LayoutMode.EMOJI ->
+                    it.setMode(it.baseMode())
+            }
             it.hasSelection = info != null &&
                 info.initialSelStart >= 0 &&
                 info.initialSelEnd > info.initialSelStart
@@ -136,7 +164,26 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         view.theme = Prefs.theme(this)
     }
 
-    private fun isPhonetic(): Boolean = keyboardView?.mode == LayoutMode.PHONETIC
+    private fun isPhonetic(): Boolean =
+        !sensitiveField && keyboardView?.mode == LayoutMode.PHONETIC
+
+    /** Short label for the enter key from the editor action, if any. */
+    private fun enterActionLabel(info: EditorInfo?): String {
+        if (info == null) return ""
+        val noEnter = info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0
+        if (noEnter) return ""
+        info.actionLabel?.toString()?.trim()
+            ?.takeIf { it.isNotEmpty() && it.length <= 12 }
+            ?.let { return it }
+        return when (info.imeOptions and EditorInfo.IME_MASK_ACTION) {
+            EditorInfo.IME_ACTION_SEARCH -> "Search"
+            EditorInfo.IME_ACTION_SEND -> "Send"
+            EditorInfo.IME_ACTION_GO -> "Go"
+            EditorInfo.IME_ACTION_NEXT -> "Next"
+            EditorInfo.IME_ACTION_DONE -> "Done"
+            else -> ""
+        }
+    }
 
     /**
      * Own roman->Bangla correction map for words the parser gets wrong
@@ -412,6 +459,8 @@ class KeyboardService : InputMethodService(), KeyboardListener {
             ).show()
             return
         }
+        view.banglaEnabled = enabled.any { it != LayoutMode.ENGLISH }
+        view.englishEnabled = LayoutMode.ENGLISH in enabled
         view.setMode(target)
         view.candidates = emptyList()
         if (target != LayoutMode.ENGLISH) {
@@ -431,6 +480,10 @@ class KeyboardService : InputMethodService(), KeyboardListener {
 
     override fun onVoice() {
         val view = keyboardView ?: return
+        if (sensitiveField) {
+            voiceMessage("Voice typing is off in password fields.")
+            return
+        }
         if (view.voiceListening) {
             stopVoice()
             return
@@ -438,7 +491,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            voiceMessage("Microphone permission needed — allow it in the app.")
+            voiceMessage("Mic permission needed — allow in app.")
             val intent = Intent(this, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra(MainActivity.EXTRA_REQUEST_MIC, true)
@@ -453,7 +506,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         view.voiceText = message
         mainHandler.postDelayed({
             if (!view.voiceListening) view.voiceText = ""
-        }, 3000)
+        }, 4500)
     }
 
     private fun startVoice() {
@@ -494,10 +547,10 @@ class KeyboardService : InputMethodService(), KeyboardListener {
                 voiceMessage(
                     when (error) {
                         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-                            "Microphone permission needed — allow it in the app."
+                            "Mic permission needed — allow in app."
                         SpeechRecognizer.ERROR_NETWORK,
                         SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                            "Voice engine needs internet, which is unavailable."
+                            "Voice engine needs internet."
                         SpeechRecognizer.ERROR_NO_MATCH ->
                             "Did not catch that — try again."
                         SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
@@ -506,7 +559,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
                             "Voice engine is busy — try again."
                         SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
                         SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
-                            "This language is not supported by the voice engine."
+                            "Language not supported by engine."
                         else -> "Voice typing failed — try again."
                     }
                 )
@@ -576,8 +629,8 @@ class KeyboardService : InputMethodService(), KeyboardListener {
 
     // ---- clipboard ------------------------------------------------------
 
-    private fun isPasswordField(): Boolean {
-        val inputType = currentInputEditorInfo?.inputType ?: return false
+    private fun isPasswordField(info: EditorInfo? = currentInputEditorInfo): Boolean {
+        val inputType = info?.inputType ?: return false
         val cls = inputType and InputType.TYPE_MASK_CLASS
         val variation = inputType and InputType.TYPE_MASK_VARIATION
         return when (cls) {
@@ -612,6 +665,10 @@ class KeyboardService : InputMethodService(), KeyboardListener {
     }
 
     override fun onRequestClipboard() {
+        if (sensitiveField) {
+            voiceMessage("Clipboard is off in password fields.")
+            return
+        }
         captureClipboard()
         val view = keyboardView ?: return
         view.clipboardItems = learnedDb.clipboardItems()

@@ -147,6 +147,25 @@ class KeyboardView(context: Context) : View(context) {
         set(value) { field = value; invalidate() }
     var voiceText: String = ""
         set(value) { field = value; invalidate() }
+    /** UX audit: which pill sides are usable (disabled side is dimmed). */
+    var banglaEnabled: Boolean = true
+        set(value) { field = value; invalidate() }
+    var englishEnabled: Boolean = true
+        set(value) { field = value; invalidate() }
+    /** Editor action label (Search/Send/...) shown on the enter key. */
+    var enterActionLabel: String = ""
+        set(value) { field = value; invalidate() }
+    // Pressed highlight for strip / panel / emoji targets (keys already
+    // had one; pills, icons, candidates and panel buttons did not).
+    private var pressedRect: RectF? = null
+    // Long-press tooltip for strip icons, shown in the centre pill.
+    private var tooltipText: String = ""
+    private var tooltipRunnable: Runnable? = null
+    private var stripLongPressFired = false
+    // Clipboard Clear needs a second tap ("Sure?") — destructive, no undo.
+    private var clearArmedUntil = 0L
+    // Emoji panel returns to wherever it was opened from, symbols included.
+    private var emojiReturnMode: LayoutMode = LayoutMode.PHONETIC
     private var pressed: PlacedKey? = null
     private var popup: PlacedKey? = null
     private var popupLabel: String? = null
@@ -180,16 +199,26 @@ class KeyboardView(context: Context) : View(context) {
     private var emojiMoved = false
     private var emojiVariants: List<String>? = null
     private var emojiLongPressRunnable: Runnable? = null
+    private var emojiTabScroll = 0f
+    private var emojiTabScrollAtDown = 0f
 
     private fun dp(v: Float): Float = v * resources.displayMetrics.density
     private fun sp(v: Float): Float = v * resources.displayMetrics.scaledDensity
     private fun prefs() = Prefs.prefs(context)
 
     fun setMode(newMode: LayoutMode) {
+        if (newMode == LayoutMode.EMOJI && mode != LayoutMode.EMOJI) {
+            emojiReturnMode = mode
+        }
         if (newMode == LayoutMode.SYMBOLS || newMode == LayoutMode.EMOJI) {
             if (mode != LayoutMode.SYMBOLS && mode != LayoutMode.EMOJI) previousMode = mode
         } else {
             previousMode = newMode
+        }
+        contentDescription = "UDC Keyboard, " + when (newMode) {
+            LayoutMode.EMOJI -> "emoji panel"
+            LayoutMode.SYMBOLS -> "symbols"
+            else -> layoutName() + " layout"
         }
         shiftState = ShiftState.OFF
         mode = newMode
@@ -396,9 +425,10 @@ class KeyboardView(context: Context) : View(context) {
         if (emojiCategory == 0) "Recent"
         else EmojiData.categories[emojiCategory - 1].name
 
-    private val emojiTabH: Float get() = dp(44f)
+    private val emojiTabH: Float get() = dp(48f)
     private val emojiBottomH: Float get() = dp(52f)
-    private fun emojiCols(): Int = (width / dp(40f)).toInt().coerceIn(7, 16)
+    // UX audit: cells at least ~48dp wide (was ~40dp at 320dp width).
+    private fun emojiCols(): Int = (width / dp(48f)).toInt().coerceIn(5, 16)
     private fun emojiCellW(): Float = width.toFloat() / emojiCols()
     private fun emojiCellH(): Float =
         dp(if (resources.configuration.orientation ==
@@ -419,9 +449,15 @@ class KeyboardView(context: Context) : View(context) {
         drawCard(canvas, RectF(dp(8f), dp(6f), width - dp(8f), tabH - dp(2f)),
             theme.pillBg, dp(20f))
         val tabCount = EmojiData.categories.size + 1
-        val tabW = width.toFloat() / tabCount
+        // UX audit: fixed 48dp tabs, horizontally scrollable (10 tabs
+        // squeezed into 320dp were 32dp each).
+        val tabW = dp(48f)
+        val maxTabScroll = maxOf(0f, tabW * tabCount - width)
+        emojiTabScroll = emojiTabScroll.coerceIn(0f, maxTabScroll)
+        canvas.save()
+        canvas.clipRect(dp(8f), 0f, width - dp(8f), tabH)
         for (i in 0 until tabCount) {
-            val cx = tabW * i + tabW / 2f
+            val cx = tabW * i + tabW / 2f - emojiTabScroll
             val selected = i == emojiCategory
             textPaint.textSize = sp(19f)
             textPaint.alpha = if (selected) 255 else 120
@@ -435,10 +471,11 @@ class KeyboardView(context: Context) : View(context) {
             }
             if (selected) {
                 paint.color = theme.accent
-                canvas.drawRect(tabW * i + dp(6f), tabH - dp(3f),
-                    tabW * (i + 1) - dp(6f), tabH, paint)
+                canvas.drawRect(tabW * i + dp(6f) - emojiTabScroll, tabH - dp(3f),
+                    tabW * (i + 1) - dp(6f) - emojiTabScroll, tabH, paint)
             }
         }
+        canvas.restore()
         textPaint.alpha = 255
 
         // Scrollable grid.
@@ -520,14 +557,19 @@ class KeyboardView(context: Context) : View(context) {
         textPaint.color = theme.text
         textPaint.textSize = sp(16f)
         textPaint.isFakeBoldText = true
-        canvas.drawText("ABC", dp(44f), ty, textPaint)
+        canvas.drawText("ABC", dp(48f), ty, textPaint)
         textPaint.isFakeBoldText = false
         textPaint.color = theme.textSecondary
         textPaint.textSize = sp(13f)
-        canvas.drawText(emojiCategoryName(), width / 2f, ty, textPaint)
+        val catName = emojiCategoryName()
+        val catAvail = width - dp(96f) * 2f - dp(16f)
+        val catCount = textPaint.breakText(catName, true, catAvail, null)
+        canvas.drawText(
+            if (catCount < catName.length) catName.substring(0, maxOf(0, catCount - 1)) + "…"
+            else catName, width / 2f, ty, textPaint)
         textPaint.color = theme.text
         textPaint.textSize = sp(20f)
-        canvas.drawText("⌫", width - dp(44f), ty, textPaint)
+        canvas.drawText("⌫", width - dp(48f), ty, textPaint)
     }
 
     /** Emoji index at a point in the grid, or null outside / past the end. */
@@ -560,9 +602,13 @@ class KeyboardView(context: Context) : View(context) {
                 emojiMoved = false
                 longPressFired = false
                 emojiScrollAtDown = emojiScroll
+                emojiTabScrollAtDown = emojiTabScroll
+                pressedRect = RectF(event.x - dp(24f), event.y - dp(24f),
+                    event.x + dp(24f), event.y + dp(24f))
+                invalidate()
                 val longPressMs = prefs().getInt(Prefs.KEY_LONG_PRESS_MS, 300).toLong()
                 // Backspace (bottom right): long-press repeats.
-                if (event.y >= bottomTop && event.x >= width - dp(88f)) {
+                if (event.y >= bottomTop && event.x >= width - dp(96f)) {
                     val runnable = object : Runnable {
                         override fun run() {
                             longPressFired = true
@@ -592,7 +638,14 @@ class KeyboardView(context: Context) : View(context) {
             }
             MotionEvent.ACTION_MOVE -> {
                 val dy = event.y - downY
-                if (abs(dy) > dp(10f) && downY >= tabH && downY < bottomTop) {
+                if (downY < tabH && abs(event.x - downX) > dp(10f)) {
+                    emojiMoved = true
+                    val tabCount = EmojiData.categories.size + 1
+                    val maxTabScroll = maxOf(0f, dp(48f) * tabCount - width)
+                    emojiTabScroll = (emojiTabScrollAtDown - (event.x - downX))
+                        .coerceIn(0f, maxTabScroll)
+                    invalidate()
+                } else if (abs(dy) > dp(10f) && downY >= tabH && downY < bottomTop) {
                     emojiMoved = true
                     emojiLongPressRunnable?.let { handler.removeCallbacks(it) }
                     emojiScroll = (emojiScrollAtDown - dy)
@@ -604,6 +657,8 @@ class KeyboardView(context: Context) : View(context) {
             MotionEvent.ACTION_UP -> {
                 emojiLongPressRunnable?.let { handler.removeCallbacks(it) }
                 emojiLongPressRunnable = null
+                pressedRect = null
+                invalidate()
                 if (emojiMoved) return true
                 val x = event.x
                 val y = event.y
@@ -625,7 +680,7 @@ class KeyboardView(context: Context) : View(context) {
                 when {
                     y < tabH -> {
                         val tabCount = EmojiData.categories.size + 1
-                        val idx = (x / (width.toFloat() / tabCount)).toInt()
+                        val idx = ((x + emojiTabScroll) / dp(48f)).toInt()
                             .coerceIn(0, tabCount - 1)
                         if (idx != emojiCategory) {
                             emojiCategory = idx
@@ -636,8 +691,8 @@ class KeyboardView(context: Context) : View(context) {
                     }
                     y >= bottomTop -> {
                         when {
-                            x < dp(88f) -> setMode(previousMode)
-                            x >= width - dp(88f) -> {
+                            x < dp(96f) -> setMode(emojiReturnMode)
+                            x >= width - dp(96f) -> {
                                 if (!longPressFired) {
                                     keyFeedback()
                                     listener?.onBackspace()
@@ -656,6 +711,8 @@ class KeyboardView(context: Context) : View(context) {
             MotionEvent.ACTION_CANCEL -> {
                 emojiLongPressRunnable?.let { handler.removeCallbacks(it) }
                 emojiLongPressRunnable = null
+                pressedRect = null
+                invalidate()
                 return true
             }
         }
@@ -668,9 +725,9 @@ class KeyboardView(context: Context) : View(context) {
             Key(if (symbolMode) "ABC" else "123", type = KeyType.SYMBOL_TOGGLE, weight = 1.3f),
             Key("", type = KeyType.GLOBE, weight = 1.1f),
             Key(",", hint = "…", type = KeyType.COMMA, weight = 1f),
-            Key(layoutName(), type = KeyType.SPACE, weight = 4.2f),
+            Key(layoutName(), type = KeyType.SPACE, weight = 4.0f),
             Key(if (bangla) "।" else ".", type = KeyType.PERIOD, weight = 1f),
-            Key("", type = KeyType.ENTER, weight = 1.3f)
+            Key("", type = KeyType.ENTER, weight = 1.5f)
         )
     }
 
@@ -690,13 +747,19 @@ class KeyboardView(context: Context) : View(context) {
         } else base
     }
 
-    private fun stripHeight(): Float = dp(56f)
+    private fun stripHeight(): Float =
+        // Portrait pill is a full 48dp tap target; landscape keeps the
+        // strip shorter so the keys do not eat the whole screen.
+        dp(if (resources.configuration.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE) 50f else 58f)
 
     private fun keyHeight(): Float {
         val landscape = resources.configuration.orientation ==
             android.content.res.Configuration.ORIENTATION_LANDSCAPE
-        val base = if (landscape) 40f else 52f
-        return dp(base * Prefs.heightPercent(context) / 100f)
+        val base = if (landscape) 42f else 52f
+        // Floor so the 85% setting stays tappable (was 34dp landscape).
+        return maxOf(dp(base * Prefs.heightPercent(context) / 100f),
+            dp(if (landscape) 38f else 44f))
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -720,10 +783,12 @@ class KeyboardView(context: Context) : View(context) {
         val stripH = stripHeight()
         stripRect = RectF(0f, 0f, width.toFloat(), stripH)
         // Three pills: left অ|En, centre candidates/icons, right emoji+mic.
-        val pillTop = dp(6f)
-        val pillBottom = stripH - dp(4f)
-        val leftW = dp(104f)
-        val rightW = dp(96f)
+        val pillTop = dp(5f)
+        val pillBottom = stripH - dp(5f)
+        // Narrow screens give the centre pill more room (candidates and
+        // toolbar icons were squeezed to ~31dp at 320dp width).
+        val leftW = minOf(dp(104f), width * 0.30f)
+        val rightW = minOf(dp(96f), width * 0.28f)
         leftPillRect = RectF(sidePad, pillTop, sidePad + leftW, pillBottom)
         rightPillRect = RectF(width - sidePad - rightW, pillTop,
             width - sidePad, pillBottom)
@@ -745,8 +810,11 @@ class KeyboardView(context: Context) : View(context) {
             iconsLeft + iconW * 2f, pillBottom)
         gearRect = RectF(iconsLeft + iconW * 2f, pillTop,
             iconsLeft + iconW * 3f, pillBottom)
-        // Candidate cells share the centre pill.
-        val shown = candidates.take(5)
+        // Candidate cells share the centre pill; each cell keeps at
+        // least ~54dp so it stays tappable and readable on narrow
+        // screens (5 candidates at 320dp were ~18dp wide each).
+        val maxShown = (centrePillRect.width() / dp(54f)).toInt().coerceIn(1, 5)
+        val shown = candidates.take(maxShown)
         candidateRects = if (shown.isEmpty()) emptyList() else {
             val cellW = centrePillRect.width() / shown.size
             shown.mapIndexed { i, text ->
@@ -787,20 +855,20 @@ class KeyboardView(context: Context) : View(context) {
     /** Rects for the open panel (header buttons, clipboard rows, quick-edit grid). */
     private fun layoutPanel() {
         val stripH = stripHeight()
-        val headerH = dp(42f)
+        val headerH = dp(48f)
         val gap = dp(4f)
         panelCloseRect = RectF(width - dp(52f), stripH, width.toFloat(), stripH + headerH)
         panelClearRect = RectF(width - dp(52f) - dp(76f), stripH,
             width - dp(52f), stripH + headerH)
         val listTop = stripH + headerH + gap
-        val itemH = dp(46f)
+        val itemH = dp(52f)
         val listHeight = height - listTop - gap
         val maxScroll = maxOf(0f, clipboardItems.size * (itemH + gap) - gap - listHeight)
         clipScroll = clipScroll.coerceIn(0f, maxScroll)
         clipRows = clipboardItems.mapIndexed { i, item ->
             val top = listTop + i * (itemH + gap) - clipScroll
             val rect = RectF(gap, top, width - gap, top + itemH)
-            val deleteRect = RectF(rect.right - dp(44f), top, rect.right, top + itemH)
+            val deleteRect = RectF(rect.right - dp(48f), top, rect.right, top + itemH)
             val pinRect = RectF(deleteRect.left - dp(64f), top, deleteRect.left, top + itemH)
             ClipRow(item, rect, pinRect, deleteRect)
         }
@@ -1025,14 +1093,23 @@ class KeyboardView(context: Context) : View(context) {
         }
     }
 
+    private fun drawPressedOverlay(canvas: Canvas) {
+        val rect = pressedRect ?: return
+        paint.color = Color.argb(46, Color.red(theme.accent),
+            Color.green(theme.accent), Color.blue(theme.accent))
+        canvas.drawRoundRect(rect, dp(14f), dp(14f), paint)
+    }
+
     private fun drawStrip(canvas: Canvas) {
         val radius = (leftPillRect.height() / 2f)
         // Left pill: অ | En, active side highlighted.
         drawCard(canvas, leftPillRect, theme.pillBg, radius)
         val banglaActive = baseMode() != LayoutMode.ENGLISH
         val activeRect = if (banglaActive) banglaPickRect else enPickRect
-        paint.color = Color.argb(70, Color.red(theme.accent),
-            Color.green(theme.accent), Color.blue(theme.accent))
+        // UX audit: active side is a filled enter-colour pill with white
+        // text (accent text on the old translucent highlight was only
+        // 3.2-3.7:1 in every theme; white on enterBg is 5.3:1+).
+        paint.color = theme.enterBg
         canvas.drawRoundRect(
             RectF(activeRect.left + dp(3f), activeRect.top + dp(3f),
                 activeRect.right - dp(3f), activeRect.bottom - dp(3f)),
@@ -1040,12 +1117,16 @@ class KeyboardView(context: Context) : View(context) {
         )
         textPaint.textSize = sp(17f)
         textPaint.isFakeBoldText = true
-        textPaint.color = if (banglaActive) theme.accent else theme.textSecondary
         var ty = banglaPickRect.centerY() -
             (textPaint.descent() + textPaint.ascent()) / 2f
+        // A layout turned off in settings is dimmed, not just unselected.
+        textPaint.alpha = if (banglaEnabled || banglaActive) 255 else 90
+        textPaint.color = if (banglaActive) Color.WHITE else theme.textSecondary
         canvas.drawText("অ", banglaPickRect.centerX(), ty, textPaint)
-        textPaint.color = if (!banglaActive) theme.accent else theme.textSecondary
+        textPaint.alpha = if (englishEnabled || !banglaActive) 255 else 90
+        textPaint.color = if (!banglaActive) Color.WHITE else theme.textSecondary
         canvas.drawText("En", enPickRect.centerX(), ty, textPaint)
+        textPaint.alpha = 255
         textPaint.isFakeBoldText = false
         paint.color = theme.keyFunctionBg
         canvas.drawRect(leftPillRect.centerX() - dp(0.5f),
@@ -1055,11 +1136,25 @@ class KeyboardView(context: Context) : View(context) {
         // Centre pill: voice state, candidates, or idle toolbar icons.
         drawCard(canvas, centrePillRect, theme.pillBg, radius)
         when {
+            tooltipText.isNotEmpty() -> {
+                textPaint.color = theme.text
+                textPaint.textSize = sp(14f)
+                ty = centrePillRect.centerY() -
+                    (textPaint.descent() + textPaint.ascent()) / 2f
+                canvas.drawText(tooltipText, centrePillRect.centerX(), ty, textPaint)
+            }
             voiceListening || voiceText.isNotEmpty() -> {
                 textPaint.color = theme.accent
-                textPaint.textSize = sp(15f)
                 val label = voiceText.ifEmpty { "Listening..." }
-                val avail = centrePillRect.width() - dp(24f)
+                val avail = centrePillRect.width() - dp(20f)
+                // Shrink before truncating: error messages were cut to
+                // a few characters on narrow screens.
+                var voiceSp = 15f
+                textPaint.textSize = sp(voiceSp)
+                while (voiceSp > 11f && textPaint.measureText(label) > avail) {
+                    voiceSp -= 1f
+                    textPaint.textSize = sp(voiceSp)
+                }
                 val count = textPaint.breakText(label, true, avail, null)
                 val shown = if (count < label.length) {
                     label.substring(0, maxOf(0, count - 1)) + "…"
@@ -1071,8 +1166,14 @@ class KeyboardView(context: Context) : View(context) {
             candidateRects.isNotEmpty() -> {
                 candidateRects.forEachIndexed { i, (text, rect) ->
                     textPaint.color = if (i == 0) theme.accent else theme.text
-                    textPaint.textSize = sp(17f)
                     textPaint.isFakeBoldText = i == 0
+                    var candSp = 17f
+                    textPaint.textSize = sp(candSp)
+                    while (candSp > 12.5f &&
+                        textPaint.measureText(displayLabel(text)) > rect.width() - dp(10f)) {
+                        candSp -= 1f
+                        textPaint.textSize = sp(candSp)
+                    }
                     val cy = rect.centerY() -
                         (textPaint.descent() + textPaint.ascent()) / 2f
                     val shownText = displayLabel(text)
@@ -1116,7 +1217,7 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun drawPanel(canvas: Canvas) {
         val stripH = stripHeight()
-        val headerH = dp(42f)
+        val headerH = dp(48f)
         val gap = dp(4f)
         // Header: panel title left, Clear (clipboard only) + Close right.
         textPaint.color = theme.text
@@ -1134,7 +1235,9 @@ class KeyboardView(context: Context) : View(context) {
         if (panel == Panel.CLIPBOARD) {
             textPaint.color = theme.accent
             textPaint.textSize = sp(14f)
-            canvas.drawText("Clear", panelClearRect.centerX(), headerTy, textPaint)
+            canvas.drawText(
+                if (System.currentTimeMillis() < clearArmedUntil) "Sure?" else "Clear",
+                panelClearRect.centerX(), headerTy, textPaint)
         }
         textPaint.color = theme.textSecondary
         textPaint.textSize = sp(18f)
@@ -1182,7 +1285,7 @@ class KeyboardView(context: Context) : View(context) {
                 canvas.drawText(shown, textLeft, itemTy, textPaint)
                 textPaint.textAlign = Paint.Align.CENTER
                 textPaint.color = if (row.item.pinned) theme.accent else theme.textSecondary
-                textPaint.textSize = sp(12f)
+                textPaint.textSize = sp(13f)
                 canvas.drawText(
                     if (row.item.pinned) "Pinned" else "Pin",
                     row.pinRect.centerX(), itemTy, textPaint
@@ -1209,12 +1312,15 @@ class KeyboardView(context: Context) : View(context) {
         drawBackground(canvas)
         if (mode == LayoutMode.EMOJI) {
             drawEmojiPanel(canvas)
+            drawPressedOverlay(canvas)
             return
         }
         drawStrip(canvas)
+        drawPressedOverlay(canvas)
 
         if (panel != Panel.NONE) {
             drawPanel(canvas)
+            drawPressedOverlay(canvas)
             return
         }
 
@@ -1227,7 +1333,7 @@ class KeyboardView(context: Context) : View(context) {
                 key.type == KeyType.ENTER ->
                     if (pressed === pk) theme.keyPressedBg else theme.enterBg
                 key.type == KeyType.SHIFT && shiftState == ShiftState.CAPS_LOCK ->
-                    theme.accent
+                    theme.enterBg
                 pressed === pk -> theme.keyPressedBg
                 key.type == KeyType.SHIFT && shiftState == ShiftState.ONE_SHOT ->
                     theme.keyPressedBg
@@ -1258,6 +1364,23 @@ class KeyboardView(context: Context) : View(context) {
                 KeyType.BACKSPACE -> drawBackspaceIcon(canvas, pk.rect, theme.text)
                 KeyType.GLOBE -> drawGlobeIcon(canvas, pk.rect, theme.text)
                 KeyType.ENTER -> {
+                    if (enterActionLabel.isNotEmpty()) {
+                        // Editor action (Search/Send/...) named on the key
+                        // instead of a generic arrow.
+                        textPaint.color = Color.WHITE
+                        textPaint.isFakeBoldText = true
+                        var enterSp = 15f
+                        textPaint.textSize = sp(enterSp)
+                        while (enterSp > 11f &&
+                            textPaint.measureText(enterActionLabel) > pk.rect.width() - dp(10f)) {
+                            enterSp -= 1f
+                            textPaint.textSize = sp(enterSp)
+                        }
+                        val ety = pk.rect.centerY() -
+                            (textPaint.descent() + textPaint.ascent()) / 2f
+                        canvas.drawText(enterActionLabel, pk.rect.centerX(), ety, textPaint)
+                        textPaint.isFakeBoldText = false
+                    } else {
                     // White return arrow on the blue enter key.
                     val cx = pk.rect.centerX()
                     val cy = pk.rect.centerY()
@@ -1279,6 +1402,7 @@ class KeyboardView(context: Context) : View(context) {
                     }
                     canvas.drawPath(head, paint)
                     paint.style = Paint.Style.FILL
+                    }
                 }
                 KeyType.SPACE -> {
                     // Small blue keyboard icon + layout name (mockup says
@@ -1322,7 +1446,7 @@ class KeyboardView(context: Context) : View(context) {
 
             if (key.hint.isNotEmpty() && !shiftOn) {
                 textPaint.color = theme.textSecondary
-                textPaint.textSize = sp(10f)
+                textPaint.textSize = sp(11f)
                 textPaint.textAlign = Paint.Align.RIGHT
                 canvas.drawText(displayLabel(key.hint), pk.rect.right - dp(6f),
                     pk.rect.top + dp(15f), textPaint)
@@ -1456,6 +1580,21 @@ class KeyboardView(context: Context) : View(context) {
         }
     }
 
+    /** Strip target at a point: its rect and a long-press tooltip label. */
+    private fun stripTarget(x: Float, y: Float): Pair<RectF, String>? = when {
+        banglaPickRect.contains(x, y) -> banglaPickRect to "Bangla layout"
+        enPickRect.contains(x, y) -> enPickRect to "English layout"
+        emojiPickRect.contains(x, y) -> emojiPickRect to "Emoji"
+        micRect.contains(x, y) -> micRect to "Voice typing"
+        candidateRects.isNotEmpty() ->
+            candidateRects.firstOrNull { it.second.contains(x, y) }
+                ?.let { it.second to "" }
+        clipboardIconRect.contains(x, y) -> clipboardIconRect to "Clipboard"
+        editIconRect.contains(x, y) -> editIconRect to "Quick edit"
+        gearRect.contains(x, y) -> gearRect to "Settings"
+        else -> null
+    }
+
     private fun stripTap(x: Float, y: Float) {
         val l = listener ?: return
         when {
@@ -1481,7 +1620,17 @@ class KeyboardView(context: Context) : View(context) {
         val l = listener ?: return
         when {
             panelCloseRect.contains(x, y) -> closePanel()
-            panel == Panel.CLIPBOARD && panelClearRect.contains(x, y) -> l.onClipboardClear()
+            panel == Panel.CLIPBOARD && panelClearRect.contains(x, y) -> {
+                if (System.currentTimeMillis() < clearArmedUntil) {
+                    clearArmedUntil = 0L
+                    l.onClipboardClear()
+                } else {
+                    // First tap only arms it; label becomes "Sure?".
+                    clearArmedUntil = System.currentTimeMillis() + 3000
+                    keyFeedback()
+                    invalidate()
+                }
+            }
             panel == Panel.CLIPBOARD -> {
                 val row = clipRows.firstOrNull { it.rect.contains(x, y) } ?: return
                 when {
@@ -1512,10 +1661,31 @@ class KeyboardView(context: Context) : View(context) {
                 cursorMode = false
                 if (stripRect.contains(event.x, event.y)) {
                     pressed = null
+                    stripLongPressFired = false
+                    val target = stripTarget(event.x, event.y)
+                    pressedRect = target?.first
+                    if (target != null && target.second.isNotEmpty()) {
+                        val label = target.second
+                        val runnable = Runnable {
+                            stripLongPressFired = true
+                            tooltipText = label
+                            keyFeedback()
+                            invalidate()
+                            handler.postDelayed({
+                                tooltipText = ""
+                                invalidate()
+                            }, 1600)
+                        }
+                        tooltipRunnable = runnable
+                        handler.postDelayed(runnable, 500)
+                    }
+                    invalidate()
                     return true
                 }
                 if (panel != Panel.NONE) {
                     pressed = null
+                    pressedRect = RectF(event.x - dp(24f), event.y - dp(24f),
+                        event.x + dp(24f), event.y + dp(24f))
                     panelDownY = event.y
                     panelScrollAtDown = clipScroll
                     panelMoved = false
@@ -1595,6 +1765,14 @@ class KeyboardView(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (pressed != null && pressed!!.key.type != KeyType.SPACE &&
+                    (abs(event.x - downX) > dp(28f) || abs(event.y - downY) > dp(28f))
+                ) {
+                    // Finger slid off the key: stop repeat/long-press so
+                    // backspace or a hint does not keep firing unseen.
+                    repeatRunnable?.let { handler.removeCallbacks(it) }
+                    repeatRunnable = null
+                }
                 if (panel == Panel.CLIPBOARD) {
                     val dy = event.y - panelDownY
                     if (abs(dy) > dp(10f)) {
@@ -1629,25 +1807,44 @@ class KeyboardView(context: Context) : View(context) {
                 cursorRunnable = null
                 panelLongPressRunnable?.let { handler.removeCallbacks(it) }
                 panelLongPressRunnable = null
+                tooltipRunnable?.let { handler.removeCallbacks(it) }
+                tooltipRunnable = null
+                pressedRect = null
                 hidePopupDelayed()
                 val pk = pressed
                 pressed = null
                 val wasCursorMode = cursorMode
                 cursorMode = false
                 invalidate()
-                if (stripRect.contains(event.x, event.y)) {
-                    stripTap(event.x, event.y)
+                // UX audit: a tap only counts where the finger went
+                // down — sliding from a key into the strip (or the
+                // reverse) used to trigger the strip/panel by accident.
+                if (stripRect.contains(downX, downY)) {
+                    if (!stripLongPressFired && stripRect.contains(event.x, event.y)) {
+                        stripTap(event.x, event.y)
+                    }
+                    stripLongPressFired = false
                     return true
                 }
                 if (panel != Panel.NONE) {
-                    if (!panelMoved && !longPressFired) panelTap(event.x, event.y)
+                    if (!panelMoved && !longPressFired &&
+                        !stripRect.contains(downX, downY)
+                    ) panelTap(event.x, event.y)
                     return true
                 }
                 if (pk != null && !longPressFired && !wasCursorMode) {
                     if (pk.key.type == KeyType.SPACE && abs(event.x - downX) > dp(48f)) {
                         listener?.onSpaceSwipe()
                     } else {
-                        fireKey(pk.key)
+                        // Release must land on (or just beside) the key
+                        // that was pressed; sliding away cancels it.
+                        val slop = dp(8f)
+                        val r = pk.rect
+                        if (event.x >= r.left - slop && event.x <= r.right + slop &&
+                            event.y >= r.top - slop && event.y <= r.bottom + slop
+                        ) {
+                            fireKey(pk.key)
+                        }
                     }
                 }
                 return true
@@ -1659,6 +1856,9 @@ class KeyboardView(context: Context) : View(context) {
                 cursorRunnable = null
                 panelLongPressRunnable?.let { handler.removeCallbacks(it) }
                 panelLongPressRunnable = null
+                tooltipRunnable?.let { handler.removeCallbacks(it) }
+                tooltipRunnable = null
+                pressedRect = null
                 popup = null
                 popupLabel = null
                 pressed = null
@@ -1675,6 +1875,7 @@ class KeyboardView(context: Context) : View(context) {
         cursorRunnable?.let { handler.removeCallbacks(it) }
         popupRunnable?.let { handler.removeCallbacks(it) }
         panelLongPressRunnable?.let { handler.removeCallbacks(it) }
+        tooltipRunnable?.let { handler.removeCallbacks(it) }
         emojiLongPressRunnable?.let { handler.removeCallbacks(it) }
         super.onDetachedFromWindow()
     }

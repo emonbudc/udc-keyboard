@@ -132,3 +132,31 @@ Owner mockup (local only, `replica/screens/reference-keyboard-design.png`, push 
 - versionCode 9, versionName 0.6.0।
 - Device test: owner-এর ফোনে বাকি (design মিল, voice বাংলা/English, permission flow, theme, height)।
 - Actions run 51993263350 — success (commit ebf85c1)। APK 1285359 bytes, sha256 b671e7973391255c9082ac1de4fb98001458a1f7647c1cac7dccb1e25ca74e25।
+
+## v0.6.1 — UX audit + fix (owner "/UX fix"), 2026-12-27
+
+Screenshot ছাড়া code + layout math থেকে audit। প্রতিটি finding code-এ যাচাই করে fix; subjective সিদ্ধান্ত Group B-তে আলাদা (নিচে), implement হয়নি।
+
+Group A (fix হয়েছে):
+- Tap target: top pill 46→48dp (portrait strip 58dp, landscape 50dp); narrow screen-এ অ/En ও emoji/mic pill সঙ্কুচিত হয়ে centre pill বড় হয় (320dp-এ centre 92→106dp)। Candidate cell কমপক্ষে ~54dp — সংখ্যা width অনুযায়ী (320dp-এ 1, 393dp-এ 3, বড় screen-এ 5; আগে 320dp-এ 5টা candidate প্রতিটা ~18dp ছিল), লেখা আগে ছোট হয় (17→12.5sp) তারপর "…"। Emoji cell ~48dp+ (column 320dp-এ 8→6), category tab 32→48dp scrollable, tab bar 44→48dp, ABC/backspace target 88→96dp। Clipboard header 42→48dp, row 46→52dp, delete 44→48dp। Enter key weight 1.3→1.5 (spacebar 4.2→4.0)। Height 85%-এ key floor: portrait 44dp, landscape 38dp (আগে landscape 34dp)।
+- Pressed feedback: pill/icon/candidate/panel button/emoji-তে চাপের highlight (আগে শুধু key-তে ছিল)। Strip icon long-press-এ tooltip label centre pill-এ (Clipboard/Quick edit/Settings/Emoji/Voice typing/Bangla/English layout)।
+- Accidental tap: finger যেখানে নেমেছে সেখানেই tap গণনা হয় — key থেকে slide করে strip-এ ছাড়লে আর strip trigger হয় না (উল্টোটাও)। Key ছাড়ার জায়গা key-র বাইরে (8dp slop-এর বেশি) হলে cancel। 28dp-এর বেশি slide করলে long-press/backspace repeat থামে।
+- Contrast (হিসাব করা): active অ/En pill আগে accent লেখা translucent highlight-এ 3.18–3.71:1 (সব theme fail) — এখন ভরা enter-রঙ pill-এ সাদা লেখা: Light/Dark 5.34:1, Blue 6.24:1, Green 5.42:1। Dark accent #4D94FF→#6FA8FF: key-র উপর 4.16→5.18:1, pill-এ 6.18:1; caps-lock key accent-এর বদলে enter-রঙ (সাদা icon 5.34:1)। App test-field hint #7A8AA5 (3.50:1) → #5A6B84 (5.42:1)। বাকি মূল জোড়া আগেই AA: text/key 17.26 (light) ও 12.48 (dark), secondary/pill 5.30/7.32, accent/pill 4.87–5.68।
+- State visibility: settings-এ বন্ধ layout-এর pill দিক dim; enter key-তে editor action-এর নাম (Search/Send/Go/Next/Done বা app-এর নিজের label) generic arrow-র বদলে; theme row-তে selected tint + check দুটোই সরে; onboarding step 1 হয়ে গেলে "Done" লেখা, button লুকানো।
+- Field ধরন: password field-এ English প্রথমে, composing/suggestion/voice/clipboard panel বন্ধ (আগে phonetic composing ও suggestion password field-এও চলত); number/phone/date field symbol layer-এ খোলে। Emoji panel যেখান থেকে খোলা (symbol layer সহ) সেখানেই ফেরে (আগে symbol থেকে খুললে letter layout-এ ফিরত)।
+- Destructive confirm: clipboard Clear দুই- tap ("Sure?"), learned words Clear-এ confirmation dialog (আগে এক tap-এই মুছত, undo নেই)।
+- Voice message: লেখা আগে ছোট হয় (15→11sp) তারপর কাটে, বার্তা ছোট করা, দেখানোর সময় 3→4.5s।
+- Settings app: toggle row পুরোটাই tappable (আগে শুধু 52×32 switch), row 56dp, switch touch area 56×48 (track আঁকা 52×32); header row 56dp, chevron 36×48; action button 52dp; test-field clear 48×48; theme row 56dp; spinner 48dp; height slider-এ live preview bar (percent-এর সঙ্গে key-row bar বড়/ছোট হয়) + slider 48dp। "Keyboard Settings" card-এর subtitle সৎ করা (আসলে নিচে scroll করে)। Corner hint 10→11sp। Keyboard view-তে contentDescription (layout নাম)।
+- Residual (সৎ): 320dp-এ centre-pill icon ~35dp ও letter key ~25dp চওড়া — 10-key row ও তিন pill একসঙ্গে রাখলে এর বেশি জায়গা নেই; Group B-তে বিকল্প।
+
+Group B (owner সিদ্ধান্ত, implement হয়নি):
+1. Candidate সংখ্যা বনাম cell আকার: এখন বড় cell, কম candidate (393dp-এ 3)। বিকল্প: ছোট cell-এ 5টা, বা centre pill লম্বা করে অ/En ছোট। সুপারিশ: বর্তমানটাই রেখে device-এ দেখা।
+2. Globe key এক tap-এ layout বদলায় — accidental switch-এর ঝুঁকি; বিকল্প long-press বা বাদ (spacebar swipe + অ/En আছেই)। সুপারিশ: রেখে দেওয়া, mockup-এ ছিল।
+3. অ tap শেষ বাংলা layout-এ যায়, জাতীয়/প্রভাত আলাদা করে বাছার উপায় pill-এ নেই (spacebar swipe/globe দিয়ে ঘুরতে হয়)। বিকল্প: অ long-press-এ বাংলা layout তালিকা। সুপারিশ: long-press তালিকা যোগ করা।
+4. Landscape-এ keyboard এখনো screen-এর বড় অংশ নেয়; আলাদা landscape height setting। সুপারিশ: পরে।
+5. বড় system font scale-এ key label sp অনুযায়ী বাড়ে; cap করা accessibility বনাম fit-এর সিদ্ধান্ত। সুপারিশ: cap না করা।
+6. Custom-drawn keyboard-এ TalkBack-এর জন্য প্রতি-key accessibility node নেই (শুধু পুরো view-র description)। বড় কাজ, আলাদা phase।
+7. Quick-edit panel কাজের পর খোলা থাকে (arrow বারবার চাপার জন্য), clipboard paste-এ বন্ধ হয় — এই অসামঞ্জস্য ইচ্ছাকৃত; বদলাতে চাইলে owner বলবেন।
+
+- versionCode 10, versionName 0.6.1।
+- Device test: owner-এর ফোনে বাকি।
