@@ -127,7 +127,9 @@ class KeyboardView(context: Context) : View(context) {
             ((mode == LayoutMode.SYMBOLS || mode == LayoutMode.EMOJI) && previousMode == LayoutMode.PHONETIC)
         return listOf(
             Key(if (symbolMode) "ABC" else "?123", type = KeyType.SYMBOL_TOGGLE, weight = 1.3f),
-            Key("☺", type = KeyType.EMOJI_TOGGLE, weight = 1f),
+            // U+FE0E forces text presentation: monochrome outline face in key
+            // text colour, not the coloured emoji glyph Android picks by default.
+            Key("☺︎", type = KeyType.EMOJI_TOGGLE, weight = 1f),
             Key(",", hint = "…", type = KeyType.COMMA, weight = 1f),
             Key("◀  ${layoutName()}  ▶", type = KeyType.SPACE, weight = 4.2f),
             Key(if (bangla) "।" else ".", type = KeyType.PERIOD, weight = 1f),
@@ -160,12 +162,22 @@ class KeyboardView(context: Context) : View(context) {
         suggestionRect = RectF(0f, 0f, width.toFloat(), stripH)
         val result = mutableListOf<PlacedKey>()
         var y = stripH + gap
+        // Key unit from the 10-key row: 10 units + 9 inner gaps + 2 side
+        // pads (= gap each) exactly fill the width. The inset 9-key row
+        // (all weight 1) reuses that unit and is centred; every other row
+        // (10-key, shift, bottom, symbol, emoji) stretches its unit so
+        // content + one gap of padding on each side exactly fills the width.
+        // (v0.1.0 bug: 9-key rows got a wider unit AND a half-unit offset,
+        // pushing 'l' and backspace off the right edge.)
+        val unit10 = (width - gap * 11f) / 10f
         for (row in rows()) {
             val totalWeight = row.sumOf { it.weight.toDouble() }.toFloat()
-            val unit = (width - gap * (row.size + 1)) / totalWeight
-            var x = gap
-            // centre the 9-key second row like the reference structure
-            if (row.size == 9) x += unit * 0.5f
+            val innerGaps = gap * (row.size - 1)
+            val inset = row.size == 9 && row.all { it.weight == 1f }
+            val unit = if (inset) unit10
+                else (width - gap * 2f - innerGaps) / totalWeight
+            val contentWidth = totalWeight * unit + innerGaps
+            var x = (width - contentWidth) / 2f
             for (key in row) {
                 val w = unit * key.weight
                 result.add(PlacedKey(key, RectF(x, y, x + w, y + keyH)))
@@ -209,13 +221,19 @@ class KeyboardView(context: Context) : View(context) {
             textPaint.textSize = when (key.type) {
                 KeyType.SPACE -> sp(15f)
                 KeyType.SYMBOL_TOGGLE -> sp(15f)
+                // Dari (U+0964) is a thin vertical stroke; draw it larger and
+                // bold so it reads as ।, not as a faint '|'.
+                KeyType.PERIOD -> sp(24f)
+                KeyType.EMOJI_TOGGLE -> sp(21f)
                 else -> sp(19f)
             }
+            textPaint.isFakeBoldText = key.type == KeyType.PERIOD
             if (key.type == KeyType.SHIFT && shiftOn) textPaint.color = theme.accent
             val labelY = pk.rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
             canvas.drawText(label, pk.rect.centerX(), labelY, textPaint)
 
             if (key.hint.isNotEmpty()) {
+                textPaint.isFakeBoldText = false
                 textPaint.color = theme.textSecondary
                 textPaint.textSize = sp(10f)
                 textPaint.textAlign = Paint.Align.RIGHT

@@ -39,52 +39,52 @@ class MainActivity : Activity() {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(navy)
-            setPadding(dp(20), dp(28), dp(20), dp(24))
+            setPadding(dp(16), dp(16), dp(16), dp(14))
         }
         header.addView(TextView(this).apply {
             text = "UDC Keyboard"
-            textSize = 26f
+            textSize = 20f
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
         })
         header.addView(TextView(this).apply {
             text = "Bangla keyboard — Avro phonetic and English"
-            textSize = 15f
+            textSize = 13f
             setTextColor(Color.parseColor("#A9B7CC"))
-            setPadding(0, dp(6), 0, 0)
+            setPadding(0, dp(3), 0, 0)
         })
         root.addView(header)
 
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(20), dp(20), dp(28))
+            setPadding(dp(16), dp(12), dp(16), dp(20))
         }
 
         fun sectionTitle(text: String): TextView = TextView(this).apply {
             this.text = text
-            textSize = 18f
+            textSize = 15f
             setTextColor(navy)
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, dp(18), 0, dp(8))
+            setPadding(0, dp(14), 0, dp(4))
         }
 
         fun bodyText(text: String): TextView = TextView(this).apply {
             this.text = text
-            textSize = 15f
+            textSize = 13.5f
             setTextColor(secondary)
-            setPadding(0, 0, 0, dp(10))
+            setPadding(0, 0, 0, dp(8))
         }
 
         fun actionButton(text: String, onClick: () -> Unit): Button = Button(this).apply {
             this.text = text
-            textSize = 16f
+            textSize = 14f
             setTextColor(Color.WHITE)
             setBackgroundColor(accent)
-            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setPadding(dp(14), dp(9), dp(14), dp(9))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) }
+            ).apply { bottomMargin = dp(6) }
             setOnClickListener { onClick() }
         }
 
@@ -108,11 +108,11 @@ class MainActivity : Activity() {
         body.addView(bodyText("Tap the field below and type in Roman letters, for example: ami banglay likhi — pressing space commits the Bangla word. Swipe the spacebar left or right to switch between Avro and English."))
         body.addView(EditText(this).apply {
             hint = "Type here…"
-            textSize = 17f
+            textSize = 15f
             setTextColor(navy)
             setHintTextColor(secondary)
             setBackgroundColor(Color.WHITE)
-            setPadding(dp(14), dp(14), dp(14), dp(14))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             minLines = 2
             gravity = Gravity.TOP
             layoutParams = LinearLayout.LayoutParams(
@@ -125,7 +125,7 @@ class MainActivity : Activity() {
         val prefs = getSharedPreferences(Prefs.NAME, Context.MODE_PRIVATE)
         body.addView(Switch(this).apply {
             text = "Dark-navy theme (off = light)"
-            textSize = 16f
+            textSize = 14f
             setTextColor(navy)
             isChecked = prefs.getBoolean(Prefs.KEY_DARK_THEME, false)
             setOnCheckedChangeListener { _, checked ->
@@ -135,7 +135,7 @@ class MainActivity : Activity() {
 
         body.addView(sectionTitle("About"))
         body.addView(bodyText(
-            "UDC Keyboard v0.1.0 — offline, no permissions needed, your typing never leaves the phone.\n\n" +
+            "UDC Keyboard v0.1.1 — offline, no permissions needed, your typing never leaves the phone.\n\n" +
                 "Phonetic engine: Ridmik Parser, Copyright (c) 2012 Shamim Hasnath, " +
                 "used under the BSD-3-Clause licence."
         ))
