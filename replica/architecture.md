@@ -4,7 +4,7 @@
 > Owner সিদ্ধান্ত 2026-12-26: **Full parity (L)** — core slice নয়।
 > নিজের original code/design। ব্যতিক্রম (owner সিদ্ধান্ত 2026-12-26): phonetic engine হিসেবে open-source **Ridmik Parser** (BSD-3-Clause, Copyright (c) 2012 Shamim Hasnath, `third_party/ridmik-parser/`, commit `2578618`) licence মেনে ব্যবহার হবে। Ridmik Android app proprietary — তার নাম, logo, theme asset, dictionary/prediction data নেওয়া হবে না।
 
-- **প্রকল্প:** **UDC Keyboard** (নাম owner সিদ্ধান্ত 2026-12-26) — বাংলা keyboard IME; public repo `emonbudc/udc-keyboard`; package নাম প্রস্তাবিত `xyz.repdoc.udckeyboard` (owner অনুমোদন বাকি)
+- **প্রকল্প:** **UDC Keyboard** (নাম owner সিদ্ধান্ত 2026-12-26) — বাংলা keyboard IME; public repo `emonbudc/udc-keyboard`; package `xyz.repdoc.udckeyboard` (owner অনুমোদন 2026-12-26)
 - **কার জন্য:** অযাচাইকৃত / owner সিদ্ধান্ত বাকি (নিজের ব্যবহার / niche / সবার জন্য product) — architecture-এ ধরা হয়েছে offline-first, account ছাড়া; product হলে পরে যোগ হবে
 - **তারিখ:** 2026-12-26
 - **আকার:** L (full parity; dictionary-র মান ধীরে ধীরে বাড়বে, এক release-এ ওদের সমান হবে না — এটা সৎ সীমা)
@@ -153,7 +153,7 @@ key_sound_on, key_vibration_on, autocorrect_en (অযাচাইকৃত feat
 
 ## Owner সিদ্ধান্ত বাকি (design ধাপের আগে/সঙ্গে)
 
-1. Package নাম অনুমোদন (প্রস্তাবিত `xyz.repdoc.udckeyboard`; নাম ঠিক হয়েছে: UDC Keyboard)
+1. Package নাম ঠিক হয়েছে: `xyz.repdoc.udckeyboard`
 2. কার জন্য: নিজের ব্যবহার / niche / সবার জন্য product
 3. Dictionary source-এর licence যাচাইয়ের ফল দেখে অনুমোদন
 
