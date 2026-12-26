@@ -18,9 +18,9 @@ import android.view.MotionEvent
 import android.view.View
 import kotlin.math.abs
 
-enum class LayoutMode { PHONETIC, JATIYO, PROBHAT, ENGLISH, SYMBOLS, EMOJI }
+enum class LayoutMode { PHONETIC, JATIYO, PROBHAT, ENGLISH, SYMBOLS, SYMBOLS2, EMOJI }
 
-enum class KeyType { CHAR, SHIFT, BACKSPACE, SPACE, ENTER, SYMBOL_TOGGLE, EMOJI_TOGGLE, COMMA, PERIOD, GLOBE }
+enum class KeyType { CHAR, SHIFT, BACKSPACE, SPACE, ENTER, SYMBOL_TOGGLE, SYMBOL_PAGE, EMOJI_TOGGLE, COMMA, PERIOD, GLOBE }
 
 /** Panels that replace the key area (phase 4). */
 enum class Panel { NONE, CLIPBOARD, QUICK_EDIT }
@@ -210,14 +210,15 @@ class KeyboardView(context: Context) : View(context) {
         if (newMode == LayoutMode.EMOJI && mode != LayoutMode.EMOJI) {
             emojiReturnMode = mode
         }
-        if (newMode == LayoutMode.SYMBOLS || newMode == LayoutMode.EMOJI) {
-            if (mode != LayoutMode.SYMBOLS && mode != LayoutMode.EMOJI) previousMode = mode
+        if (newMode == LayoutMode.SYMBOLS || newMode == LayoutMode.SYMBOLS2 ||
+            newMode == LayoutMode.EMOJI) {
+            if (mode != LayoutMode.SYMBOLS && mode != LayoutMode.SYMBOLS2 && mode != LayoutMode.EMOJI) previousMode = mode
         } else {
             previousMode = newMode
         }
         contentDescription = "UDC Keyboard, " + when (newMode) {
             LayoutMode.EMOJI -> "emoji panel"
-            LayoutMode.SYMBOLS -> "symbols"
+            LayoutMode.SYMBOLS, LayoutMode.SYMBOLS2 -> "symbols"
             else -> layoutName() + " layout"
         }
         shiftState = ShiftState.OFF
@@ -257,7 +258,8 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     fun baseMode(): LayoutMode =
-        if (mode == LayoutMode.SYMBOLS || mode == LayoutMode.EMOJI) previousMode else mode
+        if (mode == LayoutMode.SYMBOLS || mode == LayoutMode.SYMBOLS2 ||
+            mode == LayoutMode.EMOJI) previousMode else mode
 
     fun layoutName(): String = when (baseMode()) {
         LayoutMode.PHONETIC -> "অভ্র"
@@ -389,11 +391,43 @@ class KeyboardView(context: Context) : View(context) {
             numberRow(),
             listOf(
                 k("@"), k("#"), k("৳", "$"), k("%"), k("&"),
-                k("*", "★"), k("-", "_"), k("+"), k("(", "<"), k(")", ">")
+                k("*", "★"), k("-", "–"), k("+"), k("(", "<"), k(")", ">")
             ),
-            listOf(Key("=\\<", hint = "\\", type = KeyType.CHAR, weight = 1.5f, output = "=")) +
+            // =\< opens symbol page 2 (owner addition v0.6.1); = and \
+            // themselves live on page 2. Page 1 arrangement otherwise
+            // exactly as the owner set it.
+            listOf(Key("=\\<", type = KeyType.SYMBOL_PAGE, weight = 1.5f)) +
                 listOf(
                     k("!"), k("\""), k("'"), k(":", "ৎ"), k(";", "ঞ"), k("/"), k("?")
+                ) +
+                listOf(Key("⌫", type = KeyType.BACKSPACE, weight = 1.5f)),
+            bottomRow(symbolMode = true)
+        )
+    }
+
+    /**
+     * Symbol page 2 (owner addition): extended symbols in the same
+     * 10/10/7+backspace shape and bottom row as page 1, own arrangement.
+     * The wide "?123" key returns to page 1; ABC returns to letters.
+     * Less-common symbols sit on long-press (corner hint shows them):
+     * ~≈ `´ |¦ {• }· [† ]‡ \§ <≤ >≥, £® €© ¥™ $¤ ¢₩ %‰ ^↑ _– =≡ °℃,
+     * √∛ πΠ ÷¶ ×→ ±∓ ∞← ≠↓.
+     */
+    private fun symbolRows2(): List<List<Key>> {
+        fun k(label: String, hint: String = "") = Key(label, hint = hint, output = label)
+        return listOf(
+            listOf(
+                k("~", "≈"), k("`", "´"), k("|", "¦"), k("{", "•"), k("}", "·"),
+                k("[", "†"), k("]", "‡"), k("\\", "§"), k("<", "≤"), k(">", "≥")
+            ),
+            listOf(
+                k("£", "®"), k("€", "©"), k("¥", "™"), k("$", "¤"), k("¢", "₩"),
+                k("%", "‰"), k("^", "↑"), k("_", "–"), k("=", "≡"), k("°", "℃")
+            ),
+            listOf(Key("?123", type = KeyType.SYMBOL_PAGE, weight = 1.5f)) +
+                listOf(
+                    k("√", "∛"), k("π", "Π"), k("÷", "¶"), k("×", "→"),
+                    k("±", "∓"), k("∞", "←"), k("≠", "↓")
                 ) +
                 listOf(Key("⌫", type = KeyType.BACKSPACE, weight = 1.5f)),
             bottomRow(symbolMode = true)
@@ -726,7 +760,7 @@ class KeyboardView(context: Context) : View(context) {
             Key("", type = KeyType.GLOBE, weight = 1.1f),
             Key(",", hint = "…", type = KeyType.COMMA, weight = 1f),
             Key(layoutName(), type = KeyType.SPACE, weight = 4.0f),
-            Key(if (bangla) "।" else ".", type = KeyType.PERIOD, weight = 1f),
+            Key(if (bangla) "।" else ".", hint = "…", type = KeyType.PERIOD, weight = 1f),
             Key("", type = KeyType.ENTER, weight = 1.5f)
         )
     }
@@ -736,13 +770,14 @@ class KeyboardView(context: Context) : View(context) {
         LayoutMode.JATIYO -> jatiyoRows()
         LayoutMode.PROBHAT -> probhatRows()
         LayoutMode.SYMBOLS -> symbolRows()
+        LayoutMode.SYMBOLS2 -> symbolRows2()
         LayoutMode.EMOJI -> emptyList() // emoji panel draws itself
     }
 
     private fun rows(): List<List<Key>> {
         val base = rowsFor(mode)
         val numberRowOn = prefs().getBoolean(Prefs.KEY_NUMBER_ROW, false)
-        return if (numberRowOn && mode != LayoutMode.SYMBOLS && mode != LayoutMode.EMOJI) {
+        return if (numberRowOn && mode != LayoutMode.SYMBOLS && mode != LayoutMode.SYMBOLS2 && mode != LayoutMode.EMOJI) {
             listOf(numberRow()) + base
         } else base
     }
@@ -1430,11 +1465,12 @@ class KeyboardView(context: Context) : View(context) {
                     } else {
                         textPaint.color = theme.text
                         textPaint.textSize = when (key.type) {
-                            KeyType.SYMBOL_TOGGLE -> sp(16f)
+                            KeyType.SYMBOL_TOGGLE, KeyType.SYMBOL_PAGE -> sp(16f)
                             KeyType.EMOJI_TOGGLE -> sp(21f)
                             else -> sp(20f)
                         }
-                        textPaint.isFakeBoldText = key.type == KeyType.SYMBOL_TOGGLE
+                        textPaint.isFakeBoldText = key.type == KeyType.SYMBOL_TOGGLE ||
+                            key.type == KeyType.SYMBOL_PAGE
                         val labelY = pk.rect.centerY() -
                             (textPaint.descent() + textPaint.ascent()) / 2f
                         canvas.drawText(displayLabel(label), pk.rect.centerX(),
@@ -1550,7 +1586,11 @@ class KeyboardView(context: Context) : View(context) {
             KeyType.COMMA -> l.onChar(",")
             KeyType.PERIOD -> l.onChar(key.label)
             KeyType.SYMBOL_TOGGLE ->
-                setMode(if (mode == LayoutMode.SYMBOLS) previousMode else LayoutMode.SYMBOLS)
+                setMode(if (mode == LayoutMode.SYMBOLS ||
+                    mode == LayoutMode.SYMBOLS2) previousMode else LayoutMode.SYMBOLS)
+            KeyType.SYMBOL_PAGE ->
+                setMode(if (mode == LayoutMode.SYMBOLS2) LayoutMode.SYMBOLS
+                    else LayoutMode.SYMBOLS2)
             KeyType.EMOJI_TOGGLE -> toggleEmojiPanel()
             KeyType.GLOBE -> l.onSpaceSwipe()
         }
@@ -1750,7 +1790,7 @@ class KeyboardView(context: Context) : View(context) {
                                         listener?.onEditAction(edit.first)
                                         invalidate()
                                     }
-                                    pk.key.hint.isNotEmpty() && pk.key.hint != "…" -> {
+                                    pk.key.hint.isNotEmpty() -> {
                                         longPressFired = true
                                         listener?.onChar(pk.key.hint)
                                     }

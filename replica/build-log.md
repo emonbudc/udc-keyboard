@@ -160,3 +160,4 @@ Group B (owner সিদ্ধান্ত, implement হয়নি):
 
 - versionCode 10, versionName 0.6.1।
 - Device test: owner-এর ফোনে বাকি।
+- Symbol page 2 (owner addition, একই v0.6.1 build-এ): 123 layer-এর চওড়া `=\<` key এখন page 2 খোলে (= আর \ page 2-তে আছে); page 2-র চওড়া `?123` key page 1-এ ফেরায়, ABC letter layout-এ। Page 1-এর arrangement owner-এর মতোই, শুধু দুটো hint বদল: `-` long-press এখন – (en-dash; _ page 2-তে), আর period/দাঁড়ি long-press-এ … (comma-র … hint আগেও ছিল কিন্তু code-এ fire হতো না — fix)। Page 2 নিজের সাজানো, একই 10/10/7+backspace আকার ও bottom row, lavender/white/blue-enter design: সারি 1 `~ ` | { } [ ] \ < >`, সারি 2 `£ € ¥ $ ¢ % ^ _ = °`, সারি 3 `?123 √ π ÷ × ± ∞ ≠ ⌫`। Long-press-এ (corner hint-এ দেখা যায়): ≈ ´ ¦ • · † ‡ § ≤ ≥ / ® © ™ ¤ ₩ ‰ ↑ – ≡ ℃ / ∛ Π ¶ → ∓ ← ↓। Layout math 320–1280dp fit যাচাই (page 1-এর একই weight)।

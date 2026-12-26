@@ -127,7 +127,8 @@ class KeyboardService : InputMethodService(), KeyboardListener {
                     it.setMode(LayoutMode.SYMBOLS)
                 }
                 it.baseMode() !in enabled -> it.setMode(enabled.first())
-                it.mode == LayoutMode.SYMBOLS || it.mode == LayoutMode.EMOJI ->
+                it.mode == LayoutMode.SYMBOLS || it.mode == LayoutMode.SYMBOLS2 ||
+                    it.mode == LayoutMode.EMOJI ->
                     it.setMode(it.baseMode())
             }
             it.hasSelection = info != null &&
