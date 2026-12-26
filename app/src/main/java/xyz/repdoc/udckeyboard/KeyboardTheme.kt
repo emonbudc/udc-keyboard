@@ -49,7 +49,8 @@ data class KeyboardTheme(
             textSecondary = Color.parseColor("#A9B7CC"),
             suggestionBg = Color.parseColor("#1B2740"),
             pillBg = Color.parseColor("#1B2740"),
-            accent = Color.parseColor("#6FA8FF") // UX audit: 5.18:1 on keyBg (was 4.16:1),
+            // UX audit: 5.18:1 on keyBg (was 4.16:1 with #4D94FF)
+            accent = Color.parseColor("#6FA8FF"),
             enterBg = Color.parseColor("#0B63E5")
         )
         val BLUE_ACCENT = LIGHT.copy(
