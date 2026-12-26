@@ -2,6 +2,9 @@ package xyz.repdoc.udckeyboard
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Shader
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -17,7 +20,7 @@ import kotlin.math.abs
 
 enum class LayoutMode { PHONETIC, JATIYO, PROBHAT, ENGLISH, SYMBOLS, EMOJI }
 
-enum class KeyType { CHAR, SHIFT, BACKSPACE, SPACE, ENTER, SYMBOL_TOGGLE, EMOJI_TOGGLE, COMMA, PERIOD }
+enum class KeyType { CHAR, SHIFT, BACKSPACE, SPACE, ENTER, SYMBOL_TOGGLE, EMOJI_TOGGLE, COMMA, PERIOD, GLOBE }
 
 /** Panels that replace the key area (phase 4). */
 enum class Panel { NONE, CLIPBOARD, QUICK_EDIT }
@@ -55,12 +58,22 @@ interface KeyboardListener {
     fun onClipboardPin(item: ClipboardItem)
     fun onClipboardClear()
     fun onEditAction(action: EditAction)
+    /** Top pill: true = Bangla (last used Bangla layout), false = English. */
+    fun onLayoutPick(bangla: Boolean)
+    fun onVoice()
 }
 
 /**
- * Custom-drawn keyboard surface. Structure follows replica/design/components.md:
- * suggestion/toolbar strip on top, rows with corner hints, wide shift/backspace,
- * bottom row ?123 / emoji / comma / spacebar (◀ layout ▶) / period-dari / enter.
+ * Custom-drawn keyboard surface. v0.6.0 redesign (owner mockup, own
+ * drawing): lavender gradient background, white keys with large corner
+ * radius and soft shadow, light blue-grey function keys, blue enter.
+ * Top strip is three pills: left "অ | En" layout switch, centre
+ * suggestion candidates (or clipboard / quick-edit / settings icons
+ * when idle), right emoji + mic. Bottom row: 123 / globe / comma /
+ * spacebar (keyboard icon + layout name) / period-dari / blue enter.
+ * No Bangla sub-labels under the Latin keys (owner correction); corner
+ * hints for long-press numbers/symbols stay small as before, and
+ * Jatiyo/Probhat keep shift variants as corner hints.
  *
  * Gestures:
  * - Quick spacebar swipe (>48dp, released before the space-cursor delay)
@@ -120,6 +133,20 @@ class KeyboardView(context: Context) : View(context) {
     private var clipboardIconRect = RectF()
     private var editIconRect = RectF()
     private var gearRect = RectF()
+    // v0.6.0 top pills
+    private var leftPillRect = RectF()
+    private var centrePillRect = RectF()
+    private var rightPillRect = RectF()
+    private var banglaPickRect = RectF()
+    private var enPickRect = RectF()
+    private var emojiPickRect = RectF()
+    private var micRect = RectF()
+
+    /** Voice state, set by the service. */
+    var voiceListening: Boolean = false
+        set(value) { field = value; invalidate() }
+    var voiceText: String = ""
+        set(value) { field = value; invalidate() }
     private var pressed: PlacedKey? = null
     private var popup: PlacedKey? = null
     private var popupLabel: String? = null
@@ -389,8 +416,8 @@ class KeyboardView(context: Context) : View(context) {
         val gridTop = tabH
         val gridBottom = height - bottomH
         // Category tab bar: Recent (clock) + fixed category icons.
-        paint.color = theme.suggestionBg
-        canvas.drawRect(0f, 0f, width.toFloat(), tabH, paint)
+        drawCard(canvas, RectF(dp(8f), dp(6f), width - dp(8f), tabH - dp(2f)),
+            theme.pillBg, dp(20f))
         val tabCount = EmojiData.categories.size + 1
         val tabW = width.toFloat() / tabCount
         for (i in 0 until tabCount) {
@@ -468,7 +495,7 @@ class KeyboardView(context: Context) : View(context) {
             val top = gridBottom - cell - dp(8f)
             val rect = RectF(left, top, left + barW, top + cell)
             paint.color = theme.keyBg
-            canvas.drawRoundRect(rect, dp(12f), dp(12f), paint)
+            drawCard(canvas, rect, theme.keyBg, dp(14f))
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = dp(1.5f)
             paint.color = theme.accent
@@ -486,8 +513,8 @@ class KeyboardView(context: Context) : View(context) {
         // Bottom bar: ABC back to the previous layout, category name in
         // the middle, backspace at the right (long-press repeats).
         val bottomTop = height - bottomH
-        paint.color = theme.suggestionBg
-        canvas.drawRect(0f, bottomTop, width.toFloat(), height.toFloat(), paint)
+        drawCard(canvas, RectF(dp(8f), bottomTop + dp(2f), width - dp(8f),
+            height - dp(6f)), theme.pillBg, dp(20f))
         val ty = bottomTop + bottomH / 2f -
             (textPaint.descent() + textPaint.ascent()) / 2f
         textPaint.color = theme.text
@@ -638,14 +665,12 @@ class KeyboardView(context: Context) : View(context) {
     private fun bottomRow(symbolMode: Boolean = false): List<Key> {
         val bangla = baseMode() != LayoutMode.ENGLISH
         return listOf(
-            Key(if (symbolMode) "ABC" else "?123", type = KeyType.SYMBOL_TOGGLE, weight = 1.3f),
-            // U+FE0E forces text presentation: monochrome outline face in key
-            // text colour, not the coloured emoji glyph Android picks by default.
-            Key("☺︎", type = KeyType.EMOJI_TOGGLE, weight = 1f),
+            Key(if (symbolMode) "ABC" else "123", type = KeyType.SYMBOL_TOGGLE, weight = 1.3f),
+            Key("", type = KeyType.GLOBE, weight = 1.1f),
             Key(",", hint = "…", type = KeyType.COMMA, weight = 1f),
-            Key("◀  ${layoutName()}  ▶", type = KeyType.SPACE, weight = 4.2f),
+            Key(layoutName(), type = KeyType.SPACE, weight = 4.2f),
             Key(if (bangla) "।" else ".", type = KeyType.PERIOD, weight = 1f),
-            Key("⏎", type = KeyType.ENTER, weight = 1.3f)
+            Key("", type = KeyType.ENTER, weight = 1.3f)
         )
     }
 
@@ -665,46 +690,72 @@ class KeyboardView(context: Context) : View(context) {
         } else base
     }
 
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val width = MeasureSpec.getSize(widthMeasureSpec)
+    private fun stripHeight(): Float = dp(56f)
+
+    private fun keyHeight(): Float {
         val landscape = resources.configuration.orientation ==
             android.content.res.Configuration.ORIENTATION_LANDSCAPE
-        val keyH = dp(if (landscape) 40f else 52f)
-        val stripH = dp(44f)
+        val base = if (landscape) 40f else 52f
+        return dp(base * Prefs.heightPercent(context) / 100f)
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = MeasureSpec.getSize(widthMeasureSpec)
+        val keyH = keyHeight()
+        val stripH = stripHeight()
         // Emoji panel keeps exactly the height of the layout it replaced
         // (including the optional number row), so nothing jumps.
         val rowCount = if (mode == LayoutMode.EMOJI) {
             val numberRowOn = prefs().getBoolean(Prefs.KEY_NUMBER_ROW, false)
             rowsFor(previousMode).size + if (numberRowOn) 1 else 0
         } else rows().size
-        val height = (stripH + rowCount * (keyH + dp(4f)) + dp(8f)).toInt()
+        val height = (stripH + rowCount * (keyH + dp(6f)) + dp(10f)).toInt()
         setMeasuredDimension(width, height)
     }
 
     private fun layoutKeys() {
-        val landscape = resources.configuration.orientation ==
-            android.content.res.Configuration.ORIENTATION_LANDSCAPE
-        val keyH = dp(if (landscape) 40f else 52f)
-        val gap = dp(4f)
-        val stripH = dp(44f)
+        val keyH = keyHeight()
+        val gap = dp(6f)
+        val sidePad = dp(8f)
+        val stripH = stripHeight()
         stripRect = RectF(0f, 0f, width.toFloat(), stripH)
-        // Toolbar icons on the right: clipboard, quick-edit, gear.
-        val iconW = dp(48f)
-        gearRect = RectF(width - iconW, 0f, width.toFloat(), stripH)
-        editIconRect = RectF(width - iconW * 2f, 0f, width - iconW, stripH)
-        clipboardIconRect = RectF(width - iconW * 3f, 0f, width - iconW * 2f, stripH)
-        // Candidate cells share the strip, keeping the clipboard icon at
-        // the right edge as the one toolbar affordance while composing.
+        // Three pills: left অ|En, centre candidates/icons, right emoji+mic.
+        val pillTop = dp(6f)
+        val pillBottom = stripH - dp(4f)
+        val leftW = dp(104f)
+        val rightW = dp(96f)
+        leftPillRect = RectF(sidePad, pillTop, sidePad + leftW, pillBottom)
+        rightPillRect = RectF(width - sidePad - rightW, pillTop,
+            width - sidePad, pillBottom)
+        centrePillRect = RectF(leftPillRect.right + gap, pillTop,
+            rightPillRect.left - gap, pillBottom)
+        banglaPickRect = RectF(leftPillRect.left, pillTop,
+            leftPillRect.centerX(), pillBottom)
+        enPickRect = RectF(leftPillRect.centerX(), pillTop,
+            leftPillRect.right, pillBottom)
+        emojiPickRect = RectF(rightPillRect.left, pillTop,
+            rightPillRect.centerX(), pillBottom)
+        micRect = RectF(rightPillRect.centerX(), pillTop,
+            rightPillRect.right, pillBottom)
+        // Idle centre-pill icons: clipboard, quick-edit, gear.
+        val iconW = minOf(dp(46f), centrePillRect.width() / 3f)
+        val iconsLeft = centrePillRect.centerX() - iconW * 1.5f
+        clipboardIconRect = RectF(iconsLeft, pillTop, iconsLeft + iconW, pillBottom)
+        editIconRect = RectF(iconsLeft + iconW, pillTop,
+            iconsLeft + iconW * 2f, pillBottom)
+        gearRect = RectF(iconsLeft + iconW * 2f, pillTop,
+            iconsLeft + iconW * 3f, pillBottom)
+        // Candidate cells share the centre pill.
         val shown = candidates.take(5)
         candidateRects = if (shown.isEmpty()) emptyList() else {
-            val availW = width.toFloat() - iconW
-            val cellW = availW / shown.size
+            val cellW = centrePillRect.width() / shown.size
             shown.mapIndexed { i, text ->
-                text to RectF(i * cellW, 0f, (i + 1) * cellW, stripH)
+                text to RectF(centrePillRect.left + i * cellW, pillTop,
+                    centrePillRect.left + (i + 1) * cellW, pillBottom)
             }
         }
         val result = mutableListOf<PlacedKey>()
-        var y = stripH + gap
+        var y = stripH + dp(2f)
         // Key unit from the 10-key row: 10 units + 9 inner gaps + 2 side
         // pads (= gap each) exactly fill the width. The inset 9-key row
         // (all weight 1) reuses that unit and is centred; every other row
@@ -713,13 +764,13 @@ class KeyboardView(context: Context) : View(context) {
         // unit AND a half-unit offset, pushing keys off the right edge.)
         // The optional number row is a plain 10-key row, so it follows
         // the same math; Probhat's 12-key top row stretches like others.
-        val unit10 = (width - gap * 11f) / 10f
+        val unit10 = (width - sidePad * 2f - gap * 9f) / 10f
         for (row in rows()) {
             val totalWeight = row.sumOf { it.weight.toDouble() }.toFloat()
             val innerGaps = gap * (row.size - 1)
             val inset = row.size == 9 && row.all { it.weight == 1f }
             val unit = if (inset) unit10
-                else (width - gap * 2f - innerGaps) / totalWeight
+                else (width - sidePad * 2f - innerGaps) / totalWeight
             val contentWidth = totalWeight * unit + innerGaps
             var x = (width - contentWidth) / 2f
             for (key in row) {
@@ -735,7 +786,7 @@ class KeyboardView(context: Context) : View(context) {
 
     /** Rects for the open panel (header buttons, clipboard rows, quick-edit grid). */
     private fun layoutPanel() {
-        val stripH = dp(44f)
+        val stripH = stripHeight()
         val headerH = dp(42f)
         val gap = dp(4f)
         panelCloseRect = RectF(width - dp(52f), stripH, width.toFloat(), stripH + headerH)
@@ -835,46 +886,236 @@ class KeyboardView(context: Context) : View(context) {
         canvas.drawRect(left + dp(3.5f), top + dp(13f), left + w - dp(6f), top + dp(14.6f), paint)
     }
 
-    private fun drawStrip(canvas: Canvas) {
-        paint.color = theme.suggestionBg
-        canvas.drawRect(stripRect, paint)
-        val ty = stripRect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
-        if (candidateRects.isNotEmpty()) {
-            candidateRects.forEachIndexed { i, (text, rect) ->
-                textPaint.color = if (i == 0) theme.accent else theme.text
-                textPaint.textSize = sp(17f)
-                textPaint.isFakeBoldText = i == 0
-                val cy = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
-                canvas.drawText(displayLabel(text), rect.centerX(), cy, textPaint)
-                if (i > 0) {
-                    paint.color = theme.keyFunctionBg
-                    canvas.drawRect(rect.left, dp(10f), rect.left + dp(1f),
-                        stripRect.bottom - dp(10f), paint)
-                }
-            }
-            textPaint.isFakeBoldText = false
-            // Clipboard icon stays reachable while composing.
-            val iconRect = RectF(width - dp(48f), 0f, width.toFloat(), stripRect.bottom)
-            drawClipboardIcon(canvas, iconRect, theme.textSecondary)
+    /** Soft shadow + rounded rect, the v0.6.0 key/pill shape. */
+    private fun drawCard(canvas: Canvas, rect: RectF, color: Int, radius: Float) {
+        paint.color = Color.argb(36, 30, 45, 90)
+        canvas.drawRoundRect(
+            RectF(rect.left, rect.top + dp(1.6f), rect.right, rect.bottom + dp(1.6f)),
+            radius, radius, paint
+        )
+        paint.color = color
+        canvas.drawRoundRect(rect, radius, radius, paint)
+    }
+
+    private fun drawBackground(canvas: Canvas) {
+        paint.shader = LinearGradient(
+            0f, 0f, 0f, height.toFloat(),
+            theme.bgTop, theme.bgBottom, Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+        paint.shader = null
+    }
+
+    /** Outline shift arrow (own drawing). */
+    private fun drawShiftIcon(canvas: Canvas, rect: RectF, color: Int, filled: Boolean) {
+        val cx = rect.centerX()
+        val cy = rect.centerY()
+        val w = dp(11f)
+        val h = dp(12f)
+        val path = Path().apply {
+            moveTo(cx, cy - h)
+            lineTo(cx + w, cy - dp(2f))
+            lineTo(cx + dp(5f), cy - dp(2f))
+            lineTo(cx + dp(5f), cy + h)
+            lineTo(cx - dp(5f), cy + h)
+            lineTo(cx - dp(5f), cy - dp(2f))
+            lineTo(cx - w, cy - dp(2f))
+            close()
+        }
+        if (filled) {
+            paint.color = color
+            canvas.drawPath(path, paint)
         } else {
-            // Toolbar: layout name left; clipboard, quick-edit, gear right.
-            textPaint.color = theme.textSecondary
-            textPaint.textSize = sp(15f)
-            textPaint.textAlign = Paint.Align.LEFT
-            canvas.drawText(layoutName(), dp(16f), ty, textPaint)
-            textPaint.textAlign = Paint.Align.CENTER
-            drawClipboardIcon(canvas, clipboardIconRect,
-                if (panel == Panel.CLIPBOARD) theme.accent else theme.textSecondary)
-            textPaint.color = if (panel == Panel.QUICK_EDIT) theme.accent else theme.textSecondary
-            textPaint.textSize = sp(20f)
-            canvas.drawText("✎", editIconRect.centerX(), ty, textPaint)
-            textPaint.color = theme.textSecondary
-            canvas.drawText("⚙", gearRect.centerX(), ty, textPaint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dp(2f)
+            paint.strokeJoin = Paint.Join.ROUND
+            paint.color = color
+            canvas.drawPath(path, paint)
+            paint.style = Paint.Style.FILL
         }
     }
 
+    /** Outline backspace icon: tag shape with an x (own drawing). */
+    private fun drawBackspaceIcon(canvas: Canvas, rect: RectF, color: Int) {
+        val cx = rect.centerX()
+        val cy = rect.centerY()
+        val w = dp(15f)
+        val h = dp(11f)
+        val path = Path().apply {
+            moveTo(cx - w, cy)
+            lineTo(cx - w + dp(7f), cy - h)
+            lineTo(cx + w, cy - h)
+            lineTo(cx + w, cy + h)
+            lineTo(cx - w + dp(7f), cy + h)
+            close()
+        }
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = dp(2f)
+        paint.strokeJoin = Paint.Join.ROUND
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.color = color
+        canvas.drawPath(path, paint)
+        val x = cx + dp(4f)
+        val r = dp(4.5f)
+        canvas.drawLine(x - r, cy - r, x + r, cy + r, paint)
+        canvas.drawLine(x + r, cy - r, x - r, cy + r, paint)
+        paint.style = Paint.Style.FILL
+    }
+
+    /** Outline globe icon (own drawing). */
+    private fun drawGlobeIcon(canvas: Canvas, rect: RectF, color: Int) {
+        val cx = rect.centerX()
+        val cy = rect.centerY()
+        val r = dp(11f)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = dp(1.8f)
+        paint.color = color
+        canvas.drawCircle(cx, cy, r, paint)
+        canvas.drawOval(RectF(cx - r * 0.45f, cy - r, cx + r * 0.45f, cy + r), paint)
+        canvas.drawLine(cx - r, cy - r * 0.42f, cx + r, cy - r * 0.42f, paint)
+        canvas.drawLine(cx - r, cy + r * 0.42f, cx + r, cy + r * 0.42f, paint)
+        paint.style = Paint.Style.FILL
+    }
+
+    /** Mic icon; while listening it pulses inside an accent circle. */
+    private fun drawMicIcon(canvas: Canvas, rect: RectF) {
+        val cx = rect.centerX()
+        val cy = rect.centerY()
+        if (voiceListening) {
+            val phase = (System.currentTimeMillis() % 1000L) / 1000f
+            val alpha = (90 + 90 * kotlin.math.sin(phase * 6.283)).toInt()
+                .coerceIn(40, 200)
+            paint.color = Color.argb(alpha, Color.red(theme.accent),
+                Color.green(theme.accent), Color.blue(theme.accent))
+            canvas.drawCircle(cx, cy, dp(17f), paint)
+            postInvalidateDelayed(80)
+        }
+        val color = if (voiceListening) theme.accent else theme.textSecondary
+        paint.color = color
+        canvas.drawRoundRect(
+            RectF(cx - dp(4.5f), cy - dp(11f), cx + dp(4.5f), cy + dp(3f)),
+            dp(4.5f), dp(4.5f), paint
+        )
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = dp(2f)
+        paint.strokeCap = Paint.Cap.ROUND
+        canvas.drawArc(
+            RectF(cx - dp(8f), cy - dp(6f), cx + dp(8f), cy + dp(8f)),
+            0f, 180f, false, paint
+        )
+        canvas.drawLine(cx, cy + dp(8f), cx, cy + dp(12f), paint)
+        paint.style = Paint.Style.FILL
+    }
+
+    /** Small blue keyboard glyph used on the spacebar (own drawing). */
+    private fun drawKeyboardGlyph(canvas: Canvas, cx: Float, cy: Float) {
+        val w = dp(22f)
+        val h = dp(15f)
+        paint.color = theme.accent
+        canvas.drawRoundRect(
+            RectF(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f),
+            dp(3f), dp(3f), paint
+        )
+        paint.color = Color.WHITE
+        for (row in 0..1) for (col in 0..3) {
+            canvas.drawCircle(
+                cx - dp(6.5f) + col * dp(4.4f),
+                cy - dp(3f) + row * dp(5.5f), dp(1.3f), paint
+            )
+        }
+    }
+
+    private fun drawStrip(canvas: Canvas) {
+        val radius = (leftPillRect.height() / 2f)
+        // Left pill: অ | En, active side highlighted.
+        drawCard(canvas, leftPillRect, theme.pillBg, radius)
+        val banglaActive = baseMode() != LayoutMode.ENGLISH
+        val activeRect = if (banglaActive) banglaPickRect else enPickRect
+        paint.color = Color.argb(70, Color.red(theme.accent),
+            Color.green(theme.accent), Color.blue(theme.accent))
+        canvas.drawRoundRect(
+            RectF(activeRect.left + dp(3f), activeRect.top + dp(3f),
+                activeRect.right - dp(3f), activeRect.bottom - dp(3f)),
+            radius - dp(3f), radius - dp(3f), paint
+        )
+        textPaint.textSize = sp(17f)
+        textPaint.isFakeBoldText = true
+        textPaint.color = if (banglaActive) theme.accent else theme.textSecondary
+        var ty = banglaPickRect.centerY() -
+            (textPaint.descent() + textPaint.ascent()) / 2f
+        canvas.drawText("অ", banglaPickRect.centerX(), ty, textPaint)
+        textPaint.color = if (!banglaActive) theme.accent else theme.textSecondary
+        canvas.drawText("En", enPickRect.centerX(), ty, textPaint)
+        textPaint.isFakeBoldText = false
+        paint.color = theme.keyFunctionBg
+        canvas.drawRect(leftPillRect.centerX() - dp(0.5f),
+            leftPillRect.top + dp(9f), leftPillRect.centerX() + dp(0.5f),
+            leftPillRect.bottom - dp(9f), paint)
+
+        // Centre pill: voice state, candidates, or idle toolbar icons.
+        drawCard(canvas, centrePillRect, theme.pillBg, radius)
+        when {
+            voiceListening || voiceText.isNotEmpty() -> {
+                textPaint.color = theme.accent
+                textPaint.textSize = sp(15f)
+                val label = voiceText.ifEmpty { "Listening..." }
+                val avail = centrePillRect.width() - dp(24f)
+                val count = textPaint.breakText(label, true, avail, null)
+                val shown = if (count < label.length) {
+                    label.substring(0, maxOf(0, count - 1)) + "…"
+                } else label
+                ty = centrePillRect.centerY() -
+                    (textPaint.descent() + textPaint.ascent()) / 2f
+                canvas.drawText(shown, centrePillRect.centerX(), ty, textPaint)
+            }
+            candidateRects.isNotEmpty() -> {
+                candidateRects.forEachIndexed { i, (text, rect) ->
+                    textPaint.color = if (i == 0) theme.accent else theme.text
+                    textPaint.textSize = sp(17f)
+                    textPaint.isFakeBoldText = i == 0
+                    val cy = rect.centerY() -
+                        (textPaint.descent() + textPaint.ascent()) / 2f
+                    val shownText = displayLabel(text)
+                    val count = textPaint.breakText(
+                        shownText, true, rect.width() - dp(8f), null)
+                    val fitted = if (count < shownText.length) {
+                        shownText.substring(0, maxOf(0, count - 1)) + "…"
+                    } else shownText
+                    canvas.drawText(fitted, rect.centerX(), cy, textPaint)
+                    if (i > 0) {
+                        paint.color = theme.keyFunctionBg
+                        canvas.drawRect(rect.left, rect.top + dp(9f),
+                            rect.left + dp(1f), rect.bottom - dp(9f), paint)
+                    }
+                }
+                textPaint.isFakeBoldText = false
+            }
+            else -> {
+                drawClipboardIcon(canvas, clipboardIconRect,
+                    if (panel == Panel.CLIPBOARD) theme.accent else theme.textSecondary)
+                ty = editIconRect.centerY() -
+                    (textPaint.descent() + textPaint.ascent()) / 2f
+                textPaint.color =
+                    if (panel == Panel.QUICK_EDIT) theme.accent else theme.textSecondary
+                textPaint.textSize = sp(20f)
+                canvas.drawText("✎", editIconRect.centerX(), ty, textPaint)
+                textPaint.color = theme.textSecondary
+                canvas.drawText("⚙", gearRect.centerX(), ty, textPaint)
+            }
+        }
+
+        // Right pill: emoji + mic.
+        drawCard(canvas, rightPillRect, theme.pillBg, radius)
+        textPaint.color = theme.textSecondary
+        textPaint.textSize = sp(21f)
+        ty = emojiPickRect.centerY() -
+            (textPaint.descent() + textPaint.ascent()) / 2f
+        canvas.drawText("☺︎", emojiPickRect.centerX(), ty, textPaint)
+        drawMicIcon(canvas, micRect)
+    }
+
     private fun drawPanel(canvas: Canvas) {
-        val stripH = dp(44f)
+        val stripH = stripHeight()
         val headerH = dp(42f)
         val gap = dp(4f)
         // Header: panel title left, Clear (clipboard only) + Close right.
@@ -917,7 +1158,7 @@ class KeyboardView(context: Context) : View(context) {
             for (row in clipRows) {
                 if (row.rect.bottom < listTop || row.rect.top > height) continue
                 paint.color = theme.keyBg
-                canvas.drawRoundRect(row.rect, dp(8f), dp(8f), paint)
+                drawCard(canvas, row.rect, theme.keyBg, dp(14f))
                 if (row.item.pinned) {
                     paint.color = theme.accent
                     canvas.drawRoundRect(
@@ -953,8 +1194,7 @@ class KeyboardView(context: Context) : View(context) {
             canvas.restore()
         } else {
             for ((_, label, rect) in quickButtons) {
-                paint.color = theme.keyBg
-                canvas.drawRoundRect(rect, dp(8f), dp(8f), paint)
+                drawCard(canvas, rect, theme.keyBg, dp(14f))
                 textPaint.color = theme.text
                 textPaint.textSize = if (label.length <= 2) sp(19f) else sp(13.5f)
                 val cy = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
@@ -966,7 +1206,7 @@ class KeyboardView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         layoutKeys()
-        canvas.drawColor(theme.keyboardBg)
+        drawBackground(canvas)
         if (mode == LayoutMode.EMOJI) {
             drawEmojiPanel(canvas)
             return
@@ -980,8 +1220,12 @@ class KeyboardView(context: Context) : View(context) {
 
         for (pk in placed) {
             val key = pk.key
-            val isFunction = key.type != KeyType.CHAR && key.type != KeyType.SPACE
-            paint.color = when {
+            val radius = dp(14f)
+            val isFunction = key.type != KeyType.CHAR && key.type != KeyType.SPACE &&
+                key.type != KeyType.COMMA && key.type != KeyType.PERIOD
+            val bg = when {
+                key.type == KeyType.ENTER ->
+                    if (pressed === pk) theme.keyPressedBg else theme.enterBg
                 key.type == KeyType.SHIFT && shiftState == ShiftState.CAPS_LOCK ->
                     theme.accent
                 pressed === pk -> theme.keyPressedBg
@@ -990,41 +1234,89 @@ class KeyboardView(context: Context) : View(context) {
                 isFunction -> theme.keyFunctionBg
                 else -> theme.keyBg
             }
-            canvas.drawRoundRect(pk.rect, dp(8f), dp(8f), paint)
+            drawCard(canvas, pk.rect, bg, radius)
 
-            val label = keyLabel(key)
-            if (label == "।" && (key.type == KeyType.PERIOD || key.type == KeyType.CHAR)) {
-                drawDari(canvas, pk.rect.centerX(), pk.rect.centerY(),
-                    pk.rect.height() * 0.42f, theme.text)
-            } else {
-                textPaint.color = if (key.type == KeyType.SPACE) theme.textSecondary else theme.text
-                textPaint.textSize = when (key.type) {
-                    KeyType.SPACE -> sp(15f)
-                    KeyType.SYMBOL_TOGGLE -> sp(15f)
-                    KeyType.EMOJI_TOGGLE -> sp(21f)
-                    else -> sp(19f)
+            when (key.type) {
+                KeyType.SHIFT -> {
+                    val color = when (shiftState) {
+                        ShiftState.CAPS_LOCK -> Color.WHITE
+                        ShiftState.ONE_SHOT -> theme.accent
+                        ShiftState.OFF -> theme.text
+                    }
+                    drawShiftIcon(canvas, pk.rect, color,
+                        shiftState == ShiftState.CAPS_LOCK)
+                    if (shiftState == ShiftState.CAPS_LOCK) {
+                        paint.color = Color.WHITE
+                        val barW = dp(16f)
+                        canvas.drawRoundRect(
+                            RectF(pk.rect.centerX() - barW / 2f, pk.rect.bottom - dp(9f),
+                                pk.rect.centerX() + barW / 2f, pk.rect.bottom - dp(6f)),
+                            dp(1.5f), dp(1.5f), paint
+                        )
+                    }
                 }
-                if (key.type == KeyType.SHIFT && shiftState == ShiftState.ONE_SHOT) {
-                    textPaint.color = theme.accent
+                KeyType.BACKSPACE -> drawBackspaceIcon(canvas, pk.rect, theme.text)
+                KeyType.GLOBE -> drawGlobeIcon(canvas, pk.rect, theme.text)
+                KeyType.ENTER -> {
+                    // White return arrow on the blue enter key.
+                    val cx = pk.rect.centerX()
+                    val cy = pk.rect.centerY()
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = dp(2.4f)
+                    paint.strokeCap = Paint.Cap.ROUND
+                    paint.strokeJoin = Paint.Join.ROUND
+                    paint.color = Color.WHITE
+                    val path = Path().apply {
+                        moveTo(cx + dp(11f), cy - dp(9f))
+                        lineTo(cx + dp(11f), cy + dp(5f))
+                        lineTo(cx - dp(10f), cy + dp(5f))
+                    }
+                    canvas.drawPath(path, paint)
+                    val head = Path().apply {
+                        moveTo(cx - dp(3f), cy - dp(2f))
+                        lineTo(cx - dp(11f), cy + dp(5f))
+                        lineTo(cx - dp(3f), cy + dp(12f))
+                    }
+                    canvas.drawPath(head, paint)
+                    paint.style = Paint.Style.FILL
                 }
-                if (key.type == KeyType.SHIFT && shiftState == ShiftState.CAPS_LOCK) {
-                    textPaint.color = android.graphics.Color.WHITE
+                KeyType.SPACE -> {
+                    // Small blue keyboard icon + layout name (mockup says
+                    // "UDC Keyboard"; the layout name is kept so the user
+                    // always knows which layout is active).
+                    val label = if (cursorMode) "◀ cursor ▶" else layoutName()
+                    textPaint.color =
+                        if (cursorMode) theme.accent else theme.textSecondary
+                    textPaint.textSize = sp(15f)
+                    val textW = textPaint.measureText(label)
+                    val iconCx = pk.rect.centerX() - textW / 2f - dp(18f)
+                    if (!cursorMode) drawKeyboardGlyph(canvas, iconCx, pk.rect.centerY())
+                    val ty = pk.rect.centerY() -
+                        (textPaint.descent() + textPaint.ascent()) / 2f
+                    canvas.drawText(label,
+                        pk.rect.centerX() + if (cursorMode) 0f else dp(12f), ty, textPaint)
                 }
-                if (key.type == KeyType.SPACE && cursorMode) textPaint.color = theme.accent
-                val labelY = pk.rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
-                val shown = if (key.type == KeyType.SPACE && cursorMode) "◀ cursor ▶"
-                    else displayLabel(label)
-                canvas.drawText(shown, pk.rect.centerX(), labelY, textPaint)
-                if (key.type == KeyType.SHIFT && shiftState == ShiftState.CAPS_LOCK) {
-                    // Underline bar: caps lock must look different from
-                    // the one-shot highlight at a glance.
-                    paint.color = android.graphics.Color.WHITE
-                    val barW = dp(16f)
-                    canvas.drawRoundRect(
-                        RectF(pk.rect.centerX() - barW / 2f, pk.rect.bottom - dp(9f),
-                            pk.rect.centerX() + barW / 2f, pk.rect.bottom - dp(6f)),
-                        dp(1.5f), dp(1.5f), paint
-                    )
+                else -> {
+                    val label = keyLabel(key)
+                    if (label == "।" && (key.type == KeyType.PERIOD ||
+                            key.type == KeyType.CHAR)
+                    ) {
+                        drawDari(canvas, pk.rect.centerX(), pk.rect.centerY(),
+                            pk.rect.height() * 0.42f, theme.text)
+                    } else {
+                        textPaint.color = theme.text
+                        textPaint.textSize = when (key.type) {
+                            KeyType.SYMBOL_TOGGLE -> sp(16f)
+                            KeyType.EMOJI_TOGGLE -> sp(21f)
+                            else -> sp(20f)
+                        }
+                        textPaint.isFakeBoldText = key.type == KeyType.SYMBOL_TOGGLE
+                        val labelY = pk.rect.centerY() -
+                            (textPaint.descent() + textPaint.ascent()) / 2f
+                        canvas.drawText(displayLabel(label), pk.rect.centerX(),
+                            labelY, textPaint)
+                        textPaint.isFakeBoldText = false
+                    }
                 }
             }
 
@@ -1032,8 +1324,8 @@ class KeyboardView(context: Context) : View(context) {
                 textPaint.color = theme.textSecondary
                 textPaint.textSize = sp(10f)
                 textPaint.textAlign = Paint.Align.RIGHT
-                canvas.drawText(displayLabel(key.hint), pk.rect.right - dp(5f),
-                    pk.rect.top + dp(14f), textPaint)
+                canvas.drawText(displayLabel(key.hint), pk.rect.right - dp(6f),
+                    pk.rect.top + dp(15f), textPaint)
                 textPaint.textAlign = Paint.Align.CENTER
             }
         }
@@ -1048,12 +1340,11 @@ class KeyboardView(context: Context) : View(context) {
             val left = (pk.rect.centerX() - w / 2f).coerceIn(dp(2f), width - w - dp(2f))
             val top = (pk.rect.top - h - dp(6f)).coerceAtLeast(dp(2f))
             val rect = RectF(left, top, left + w, top + h)
-            paint.color = theme.keyBg
-            canvas.drawRoundRect(rect, dp(10f), dp(10f), paint)
+            drawCard(canvas, rect, theme.keyBg, dp(14f))
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = dp(1.5f)
             paint.color = theme.accent
-            canvas.drawRoundRect(rect, dp(10f), dp(10f), paint)
+            canvas.drawRoundRect(rect, dp(14f), dp(14f), paint)
             paint.style = Paint.Style.FILL
             if (label == "।") {
                 drawDari(canvas, rect.centerX(), rect.centerY(), h * 0.45f, theme.text)
@@ -1137,6 +1428,7 @@ class KeyboardView(context: Context) : View(context) {
             KeyType.SYMBOL_TOGGLE ->
                 setMode(if (mode == LayoutMode.SYMBOLS) previousMode else LayoutMode.SYMBOLS)
             KeyType.EMOJI_TOGGLE -> toggleEmojiPanel()
+            KeyType.GLOBE -> l.onSpaceSwipe()
         }
     }
 
@@ -1166,15 +1458,15 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun stripTap(x: Float, y: Float) {
         val l = listener ?: return
-        if (candidateRects.isNotEmpty()) {
-            val tapped = candidateRects.firstOrNull { it.second.contains(x, y) }
-            when {
-                tapped != null -> l.onCandidateTap(tapped.first)
-                x >= width - dp(48f) -> l.onRequestClipboard()
-            }
-            return
-        }
         when {
+            banglaPickRect.contains(x, y) -> l.onLayoutPick(true)
+            enPickRect.contains(x, y) -> l.onLayoutPick(false)
+            emojiPickRect.contains(x, y) -> toggleEmojiPanel()
+            micRect.contains(x, y) -> l.onVoice()
+            candidateRects.isNotEmpty() -> {
+                candidateRects.firstOrNull { it.second.contains(x, y) }
+                    ?.let { l.onCandidateTap(it.first) }
+            }
             clipboardIconRect.contains(x, y) -> {
                 if (panel == Panel.CLIPBOARD) closePanel() else l.onRequestClipboard()
             }

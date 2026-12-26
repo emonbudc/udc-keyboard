@@ -1,6 +1,8 @@
 package xyz.repdoc.udckeyboard
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
@@ -26,6 +28,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
@@ -43,6 +46,47 @@ import android.widget.Toast
  * stay reachable as expandable cards below.
  */
 class MainActivity : Activity() {
+
+    companion object {
+        const val EXTRA_REQUEST_MIC = "request_microphone_permission"
+        private const val MIC_REQUEST_CODE = 41
+    }
+
+    private fun maybeRequestMic(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_REQUEST_MIC, false) == true &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(Manifest.permission.RECORD_AUDIO), MIC_REQUEST_CODE
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        maybeRequestMic(intent)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == MIC_REQUEST_CODE) {
+            val granted = grantResults.firstOrNull() ==
+                PackageManager.PERMISSION_GRANTED
+            Toast.makeText(
+                this,
+                if (granted) {
+                    "Microphone allowed — tap the mic on the keyboard to dictate."
+                } else {
+                    "Microphone not allowed — voice typing stays off."
+                },
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
 
     private val navy = Color.parseColor("#0B1424")
     private val accent = Color.parseColor("#0B63E5")
@@ -162,6 +206,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         learnedDb = LearnedWordsDb(this)
+        maybeRequestMic(intent)
         val prefs = getSharedPreferences(Prefs.NAME, Context.MODE_PRIVATE)
 
         val body = LinearLayout(this).apply {
@@ -397,15 +442,6 @@ class MainActivity : Activity() {
         layoutToggle("প", null, "Probhat (প্রভাত)", Prefs.KEY_LAYOUT_PROBHAT, defaultOn = false)
         layoutToggle(null, IconView.Kind.GLOBE, "English", Prefs.KEY_LAYOUT_ENGLISH)
 
-        layoutRows.addView(divider())
-        toggleRow(
-            layoutRows, null, IconView.Kind.PALETTE, "Theme",
-            "Dark-navy theme (off = light)",
-            prefs.getBoolean(Prefs.KEY_DARK_THEME, false)
-        ) { checked ->
-            prefs.edit().putBoolean(Prefs.KEY_DARK_THEME, checked).apply()
-            true
-        }
         layoutsCard.addView(layoutRows)
         body.addView(layoutsCard)
 
@@ -422,6 +458,108 @@ class MainActivity : Activity() {
             prefs.edit().putBoolean(Prefs.KEY_NUMBER_ROW, checked).apply()
             true
         }
+        // Theme picker (v0.6.0): light default, dark navy, accent variants.
+        keyboardCard.addView(divider())
+        keyboardCard.addView(headerRow(
+            IconView.Kind.PALETTE, "Theme",
+            "Keyboard colours. Light is the default."
+        ))
+        val themeOptions = listOf(
+            KeyboardTheme.THEME_LIGHT to "Light (lavender)",
+            KeyboardTheme.THEME_DARK to "Dark navy",
+            KeyboardTheme.THEME_BLUE to "Blue accent",
+            KeyboardTheme.THEME_GREEN to "Green accent"
+        )
+        val savedTheme = prefs.getString(Prefs.KEY_THEME, null)
+            ?: if (prefs.getBoolean(Prefs.KEY_DARK_THEME, false)) {
+                KeyboardTheme.THEME_DARK
+            } else {
+                KeyboardTheme.THEME_LIGHT
+            }
+        val themeChecks = mutableListOf<TextView>()
+        themeOptions.forEach { (value, label) ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(4), dp(8), dp(4), dp(8))
+                isClickable = true
+            }
+            val theme = KeyboardTheme.byName(value)
+            row.addView(View(this).apply {
+                background = roundedBg(theme.enterBg, 10f)
+                layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+            })
+            row.addView(View(this).apply {
+                background = roundedBg(theme.keyFunctionBg, 10f, cardBorder)
+                layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply {
+                    leftMargin = dp(6)
+                }
+            })
+            row.addView(TextView(this).apply {
+                text = label
+                textSize = 15.5f
+                setTextColor(navy)
+                setPadding(dp(12), 0, 0, 0)
+                layoutParams = LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                )
+            })
+            val check = TextView(this).apply {
+                text = if (value == savedTheme) "✓" else ""
+                textSize = 19f
+                setTextColor(accent)
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
+            }
+            themeChecks.add(check)
+            row.addView(check)
+            row.setOnClickListener {
+                prefs.edit().putString(Prefs.KEY_THEME, value).apply()
+                themeChecks.forEach { it.text = "" }
+                check.text = "✓"
+                Toast.makeText(
+                    this, "Theme saved — reopen the keyboard to see it.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            keyboardCard.addView(row)
+        }
+
+        // Keyboard height (v0.6.0): 85-120 percent of the default.
+        keyboardCard.addView(divider())
+        val heightLabel = subText("", 13.5f).apply { setTextColor(navy) }
+        fun showHeight(percent: Int) {
+            heightLabel.text = "Keyboard height: $percent%"
+        }
+        showHeight(Prefs.heightPercent(this))
+        keyboardCard.addView(heightLabel)
+        keyboardCard.addView(SeekBar(this).apply {
+            max = 35
+            progress = Prefs.heightPercent(this@MainActivity) - 85
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(
+                    seekBar: SeekBar?, progress: Int, fromUser: Boolean
+                ) {
+                    val percent = 85 + progress
+                    showHeight(percent)
+                    if (fromUser) {
+                        prefs.edit()
+                            .putInt(Prefs.KEY_HEIGHT_PERCENT, percent).apply()
+                    }
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
+        })
+        keyboardCard.addView(subText(
+            "Applies to the key rows and panels. Reopen the keyboard " +
+                "after changing it.", 12.5f
+        ))
         body.addView(keyboardCard)
 
         // ---- learned words -------------------------------------------------
@@ -589,24 +727,39 @@ class MainActivity : Activity() {
             Prefs.KEY_SHOW_TYPED, false
         )
 
-        // Voice typing itself arrives in a later phase; the engine choice
-        // is stored now. Engines are listed from the system if queryable.
-        val voiceEngines = mutableListOf("System default")
+        // Voice typing (v0.6.0): mic in the keyboard's top pill uses
+        // this engine. Store the component (package/class), display the
+        // label. "System default" stores an empty value.
+        val voiceLabels = mutableListOf("System default")
+        val voiceValues = mutableListOf("")
         try {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             packageManager.queryIntentActivities(intent, 0).forEach { info ->
                 val label = info.loadLabel(packageManager).toString()
-                if (label.isNotBlank() && label !in voiceEngines) voiceEngines.add(label)
+                val component =
+                    "${info.activityInfo.packageName}/${info.activityInfo.name}"
+                if (label.isNotBlank() && component !in voiceValues) {
+                    voiceLabels.add(label)
+                    voiceValues.add(component)
+                }
             }
         } catch (e: Exception) {
             // Keep "System default" only.
         }
-        val savedEngine = prefs.getString(Prefs.KEY_VOICE_ENGINE, "System default")
+        val savedEngine = prefs.getString(Prefs.KEY_VOICE_ENGINE, "") ?: ""
         choiceRow(
-            "Voice typing engine (voice typing comes in a later version)",
-            voiceEngines,
-            voiceEngines.indexOf(savedEngine).coerceAtLeast(0)
-        ) { prefs.edit().putString(Prefs.KEY_VOICE_ENGINE, voiceEngines[it]).apply() }
+            "Voice typing engine",
+            voiceLabels,
+            voiceValues.indexOf(savedEngine).coerceAtLeast(0)
+        ) { prefs.edit().putString(Prefs.KEY_VOICE_ENGINE, voiceValues[it]).apply() }
+        advancedBox.addView(subText(
+            "Tap the mic in the keyboard's top bar to dictate — Bangla " +
+                "in Bangla layouts, English in the English layout. The " +
+                "phone's speech engine does the recognition and may work " +
+                "online depending on the engine; UDC Keyboard itself has " +
+                "no internet permission. Microphone permission is asked " +
+                "the first time you tap the mic.", 12.5f
+        ).apply { setPadding(0, dp(8), 0, 0) })
 
         advancedCard.addView(advancedBox)
         body.addView(advancedCard)
@@ -628,9 +781,12 @@ class MainActivity : Activity() {
         }
         aboutCard.addView(aboutHeader)
         aboutBox.addView(subText(
-            "UDC Keyboard v0.5.0 — offline; the only permission is vibration " +
-                "for keypress feedback. Your typing, clipboard history and " +
-                "recent emoji never leave the phone."
+            "UDC Keyboard v0.6.0 — typing is offline. Permissions: " +
+                "vibration for keypress feedback, and microphone only " +
+                "while you dictate with the mic button (recognition is " +
+                "done by the phone's speech engine, which may work " +
+                "online). Your typing, clipboard history and recent " +
+                "emoji never leave the phone through this app."
         ).apply { setPadding(0, dp(10), 0, dp(6)) })
         aboutBox.addView(titleText("Credits", 15f).apply {
             setPadding(0, dp(6), 0, dp(4))

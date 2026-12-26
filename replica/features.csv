@@ -8,8 +8,8 @@ Word suggestion while composing,Suggestion,must,yes,partial,"v0.3.0: strip shows
 Next word suggestion,Suggestion,should,yes,partial,"v0.4.0: after word+space in phonetic, strip shows user-learned bigrams then bundled bigram pairs for 7543 words (CC BY 4.0, Leipzig via aosp-dictionaries); device test pending"
 Emoji in suggestions,Suggestion,could,yes,no,Play feature 7
 Full emoji panel,Emoji,should,yes,partial,"v0.5.0: Recent (on-phone, cap 60) + 9 categories, 1527 own-curated Unicode emoji, scrollable grid, skin-tone variants on long-press, ABC/backspace bottom bar; no GIF/sticker (needs internet content), no emoji search yet; device test pending"
-Continuous voice typing,Voice,should,yes,no,Play feature 4; needs mic+internet permission
-Themes + theme store,Theme,should,yes,partial,"v0.1.0 slice: light default + dark-navy toggle only, no store"
+Continuous voice typing,Voice,should,yes,partial,"v0.6.0: mic in top pill, Android SpeechRecognizer with engine chosen in Advanced, bn-BD in Bangla layouts / en-US in English, partial results, English error messages; RECORD_AUDIO asked at runtime via app; engine may work online, app has no internet permission; device test pending"
+Themes + theme store,Theme,should,yes,partial,"v0.6.0: theme picker light (lavender, default) / dark navy / blue accent / green accent, own colours, no store; device test pending"
 Theme builder (custom/photo theme),Theme,could,yes,no,Official site; own implementation only
 Number pad,Typing,could,yes,no,Play feature 8
 Number row small/large extra row,Typing,should,yes,partial,"v0.4.0: optional number row (settings toggle, default off); Bangla digits in Bangla layouts, Latin in English, long-press for other script; v0.4.1: ?123 symbol layer rearranged to owner-specified rows (digits in layout script, @ # ৳ % & * - + ( ), =\< ! " ' : ; / ?); device test pending"
@@ -18,7 +18,7 @@ Quick text editing options,Editing,should,yes,partial,"v0.4.0: quick-edit panel 
 Arabic language add-on,Language,could,yes,no,Play feature 12
 Chakma language add-on,Language,could,yes,no,Play feature 12
 Cursor move by holding/dragging space key,Editing,should,yes,partial,v0.3.0: hold spacebar past delay then drag; delay/speed in Advanced settings; device test pending
-Keyboard height portrait/landscape separate,Settings,should,yes,no,Play feature 14
+Keyboard height portrait/landscape separate,Settings,should,yes,partial,"v0.6.0: single height slider 85-120% applies to key rows and panels (not separate portrait/landscape yet); device test pending"
 Contact-name suggestions (toggleable),Suggestion,could,yes,no,Play permission explanation
 User dictionary learned words,Suggestion,should,yes,partial,"v0.3.0: learned words now used in suggestion strip (roman prefix, by count); count+clear in settings"
 GIF panel,Emoji,could,unknown,no,Third-party claim only; not in Play feature list - unverified

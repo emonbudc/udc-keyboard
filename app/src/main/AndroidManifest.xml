@@ -3,6 +3,10 @@
 
     <!-- Keypress vibration feedback (Advanced settings) -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Voice typing (mic in the top pill); asked at runtime, only
+         used while dictating. No internet permission: recognition is
+         done by the phone's speech engine, which may itself be online. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <application
         android:allowBackup="true"

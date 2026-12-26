@@ -1,6 +1,16 @@
 package xyz.repdoc.udckeyboard
 
+import android.Manifest
 import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.widget.Toast
 import android.content.Context
 import android.content.Intent
 import android.inputmethodservice.InputMethodService
@@ -66,6 +76,8 @@ class KeyboardService : InputMethodService(), KeyboardListener {
 
     override fun onDestroy() {
         clipboardManager?.removePrimaryClipChangedListener(clipListener)
+        speechRecognizer?.destroy()
+        speechRecognizer = null
         super.onDestroy()
     }
 
@@ -115,13 +127,13 @@ class KeyboardService : InputMethodService(), KeyboardListener {
     }
 
     override fun onFinishInput() {
+        stopVoice()
         commitComposing()
         super.onFinishInput()
     }
 
     private fun applyTheme(view: KeyboardView) {
-        val dark = Prefs.prefs(this).getBoolean(Prefs.KEY_DARK_THEME, false)
-        view.theme = if (dark) KeyboardTheme.DARK_NAVY else KeyboardTheme.LIGHT
+        view.theme = Prefs.theme(this)
     }
 
     private fun isPhonetic(): Boolean = keyboardView?.mode == LayoutMode.PHONETIC
@@ -366,8 +378,183 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         val enabled = Prefs.enabledLayouts(this)
         if (enabled.size < 2) return
         val idx = enabled.indexOf(view.baseMode())
-        view.setMode(enabled[(idx + 1) % enabled.size])
+        val next = enabled[(idx + 1) % enabled.size]
+        view.setMode(next)
+        if (next != LayoutMode.ENGLISH) {
+            Prefs.prefs(this).edit()
+                .putString(Prefs.KEY_LAST_BANGLA_LAYOUT, next.name).apply()
+        }
         view.candidates = emptyList()
+    }
+
+    override fun onLayoutPick(bangla: Boolean) {
+        commitComposing()
+        lastWord = ""
+        val view = keyboardView ?: return
+        val enabled = Prefs.enabledLayouts(this)
+        val target = if (bangla) {
+            val saved = Prefs.prefs(this)
+                .getString(Prefs.KEY_LAST_BANGLA_LAYOUT, null)
+            val last = LayoutMode.values().firstOrNull { it.name == saved }
+            when {
+                last != null && last in enabled -> last
+                else -> enabled.firstOrNull { it != LayoutMode.ENGLISH }
+            }
+        } else {
+            enabled.firstOrNull { it == LayoutMode.ENGLISH }
+        }
+        if (target == null) {
+            Toast.makeText(
+                this,
+                if (bangla) "Enable a Bangla layout in settings first."
+                else "English layout is turned off in settings.",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        view.setMode(target)
+        view.candidates = emptyList()
+        if (target != LayoutMode.ENGLISH) {
+            Prefs.prefs(this).edit()
+                .putString(Prefs.KEY_LAST_BANGLA_LAYOUT, target.name).apply()
+        }
+    }
+
+    // ---- voice input (v0.6.0) ------------------------------------------
+    // Real Android SpeechRecognizer with the engine chosen in Advanced
+    // settings. The recognizer engine itself may work online (e.g.
+    // Google's) depending on the device; this app adds no internet
+    // permission of its own. Errors are shown in English, never crash.
+
+    private var speechRecognizer: SpeechRecognizer? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    override fun onVoice() {
+        val view = keyboardView ?: return
+        if (view.voiceListening) {
+            stopVoice()
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            voiceMessage("Microphone permission needed — allow it in the app.")
+            val intent = Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra(MainActivity.EXTRA_REQUEST_MIC, true)
+            startActivity(intent)
+            return
+        }
+        startVoice()
+    }
+
+    private fun voiceMessage(message: String) {
+        val view = keyboardView ?: return
+        view.voiceText = message
+        mainHandler.postDelayed({
+            if (!view.voiceListening) view.voiceText = ""
+        }, 3000)
+    }
+
+    private fun startVoice() {
+        val view = keyboardView ?: return
+        commitComposing()
+        val enginePref = Prefs.prefs(this)
+            .getString(Prefs.KEY_VOICE_ENGINE, null)
+        val component = enginePref
+            ?.takeIf { it.contains('/') }
+            ?.let { ComponentName.unflattenFromString(it) }
+        try {
+            speechRecognizer?.destroy()
+            speechRecognizer = if (component != null) {
+                SpeechRecognizer.createSpeechRecognizer(this, component)
+            } else {
+                if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                    voiceMessage("No voice recognition service on this phone.")
+                    return
+                }
+                SpeechRecognizer.createSpeechRecognizer(this)
+            }
+        } catch (e: Exception) {
+            voiceMessage("Voice typing could not start.")
+            return
+        }
+        val recognizer = speechRecognizer ?: return
+        recognizer.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {
+                view.voiceListening = true
+                view.voiceText = ""
+            }
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onError(error: Int) {
+                view.voiceListening = false
+                voiceMessage(
+                    when (error) {
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                            "Microphone permission needed — allow it in the app."
+                        SpeechRecognizer.ERROR_NETWORK,
+                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                            "Voice engine needs internet, which is unavailable."
+                        SpeechRecognizer.ERROR_NO_MATCH ->
+                            "Did not catch that — try again."
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+                            "No speech heard — try again."
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
+                            "Voice engine is busy — try again."
+                        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+                        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
+                            "This language is not supported by the voice engine."
+                        else -> "Voice typing failed — try again."
+                    }
+                )
+            }
+            override fun onResults(results: Bundle?) {
+                view.voiceListening = false
+                view.voiceText = ""
+                val text = results
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()?.trim().orEmpty()
+                if (text.isNotEmpty()) {
+                    currentInputConnection?.commitText("$text ", 1)
+                }
+            }
+            override fun onPartialResults(partialResults: Bundle?) {
+                val text = partialResults
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull().orEmpty()
+                if (text.isNotBlank()) view.voiceText = text
+            }
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        val bangla = view.baseMode() != LayoutMode.ENGLISH
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (bangla) "bn-BD" else "en-US")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+        }
+        try {
+            view.voiceListening = true
+            view.voiceText = ""
+            recognizer.startListening(intent)
+        } catch (e: Exception) {
+            view.voiceListening = false
+            voiceMessage("Voice typing could not start.")
+        }
+    }
+
+    private fun stopVoice() {
+        try {
+            speechRecognizer?.stopListening()
+        } catch (e: Exception) {
+            // Already stopped.
+        }
+        keyboardView?.voiceListening = false
+        keyboardView?.voiceText = ""
     }
 
     override fun onEnter() {
