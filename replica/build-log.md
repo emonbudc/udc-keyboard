@@ -12,3 +12,13 @@ Compile শুধু GitHub Actions-এ (owner নির্দেশ, local comp
 - Actions run: 51986182397 — success (commit 29d2a47; প্রথম run 51985956351 fail করেছিল `java.exclude` DSL error-এ, abac06e-তে fix)। APK artifact: app-debug.apk, 847159 bytes, sha256 185fd9efe54a10a5605fbf9d5af64a7ca82350fb1539658d22888fea59e6def9।
 - README ও app UI সবসময় English (owner নির্দেশ 2026-12-26); বাংলা শুধু suggestion/typed content, spacebar-এ অভ্র, দাঁড়ি key।
 - Device test: owner-এর ফোনে বাকি — test ছাড়া "হয়েছে" নয়।
+
+## v0.1.1 — owner screenshot fix, 2026-12-27
+
+Owner phone screenshot (2026-12-27 00:01 Dhaka) থেকে ৪টা defect fix:
+- Right-edge key cut-off ('l', backspace): root cause ছিল 9-key row-এ wider unit + half-unit centering offset, row screen-এর বাইরে যেত। এখন 10-key row থেকে একটাই unit; inset 9-key row centred, বাকি সব row (10-key/shift/bottom/symbol/emoji) দুই পাশে সমান gap padding দিয়ে ঠিক width-এ fit — layout math সব row/width-এ simulation দিয়ে যাচাই।
+- Onboarding compact: title 26→20sp, heading 18→15sp, body 15→13.5sp, button 16→14sp, padding/margin কম।
+- দাঁড়ি (।, U+0964) key: 24sp + bold, যাতে '|' না লাগে।
+- Emoji button: ☺ + U+FE0E text presentation — monochrome outline, colored emoji নয়।
+- versionCode 2, versionName 0.1.1। Actions run 51986712753 — success (commit 2d2dfe2)। APK 847615 bytes, sha256 4ce61ea1fe6cc429a715924b517697b2a4a8975f0efe1cc83f17cbc8695e78b8।
+- Device test: owner-এর ফোনে আবার যাচাই বাকি।
