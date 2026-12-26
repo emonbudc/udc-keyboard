@@ -7,7 +7,13 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
 import android.provider.Settings
+import android.speech.RecognizerIntent
+import android.text.InputType
 import android.view.Gravity
+import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.Spinner
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
@@ -48,7 +54,7 @@ class MainActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
         })
         header.addView(TextView(this).apply {
-            text = "Bangla keyboard — Avro phonetic, Jatiyo and English"
+            text = "Bangla keyboard — Avro phonetic, Jatiyo, Probhat and English"
             textSize = 13f
             setTextColor(Color.parseColor("#A9B7CC"))
             setPadding(0, dp(3), 0, 0)
@@ -105,9 +111,14 @@ class MainActivity : Activity() {
         })
 
         body.addView(sectionTitle("Step 3 — Try it here"))
-        body.addView(bodyText("Tap the field below and type in Roman letters, for example: ami banglay likhi — pressing space commits the Bangla word. Swipe the spacebar left or right to switch layouts (Avro, Jatiyo, English)."))
+        body.addView(bodyText("Tap the field below and type in Roman letters, for example: ami banglay likhi — pressing space commits the Bangla word. Swipe the spacebar left or right to switch layouts (Avro, Jatiyo, English; Probhat if enabled below)."))
         body.addView(EditText(this).apply {
             hint = "Type here…"
+            // No-suggestions keeps Android's spellchecker from underlining
+            // Bangla words in red in this test field.
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE
             textSize = 15f
             setTextColor(navy)
             setHintTextColor(secondary)
@@ -126,12 +137,12 @@ class MainActivity : Activity() {
         body.addView(sectionTitle("Layouts"))
         body.addView(bodyText("Choose which layouts the spacebar swipe cycles through. At least one layout must stay on."))
         val layoutSwitches = mutableListOf<Switch>()
-        fun layoutSwitch(label: String, key: String) {
+        fun layoutSwitch(label: String, key: String, defaultOn: Boolean = true) {
             val sw = Switch(this).apply {
                 text = label
                 textSize = 14f
                 setTextColor(navy)
-                isChecked = prefs.getBoolean(key, true)
+                isChecked = prefs.getBoolean(key, defaultOn)
                 setOnCheckedChangeListener { _, checked ->
                     if (!checked && layoutSwitches.count { it.isChecked } == 0) {
                         // Guard: never leave the keyboard with no layout.
@@ -147,6 +158,7 @@ class MainActivity : Activity() {
         }
         layoutSwitch("Avro phonetic (অভ্র)", Prefs.KEY_LAYOUT_AVRO)
         layoutSwitch("Jatiyo — National (জাতীয়)", Prefs.KEY_LAYOUT_JATIYO)
+        layoutSwitch("Probhat (প্রভাত)", Prefs.KEY_LAYOUT_PROBHAT, defaultOn = false)
         layoutSwitch("English", Prefs.KEY_LAYOUT_ENGLISH)
 
         body.addView(sectionTitle("Theme"))
@@ -165,7 +177,7 @@ class MainActivity : Activity() {
         val learnedText = bodyText("")
         fun refreshLearned() {
             learnedText.text = "Words learned from your phonetic typing: ${learnedDb.totalWords()}. " +
-                "They stay on this phone and will power suggestions in a later version."
+                "They stay on this phone and appear in the suggestion strip while you type."
         }
         refreshLearned()
         body.addView(learnedText)
@@ -174,12 +186,129 @@ class MainActivity : Activity() {
             refreshLearned()
         })
 
+
+        body.addView(sectionTitle("Advanced"))
+
+        fun choiceRow(
+            label: String,
+            options: List<String>,
+            currentIndex: Int,
+            onPick: (Int) -> Unit
+        ) {
+            body.addView(bodyText(label))
+            val spinner = Spinner(this).apply {
+                adapter = ArrayAdapter(
+                    this@MainActivity, android.R.layout.simple_spinner_dropdown_item, options
+                )
+                setSelection(currentIndex, false)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(10) }
+                onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                    override fun onItemSelected(
+                        parent: AdapterView<*>?, view: View?, position: Int, id: Long
+                    ) = onPick(position)
+                    override fun onNothingSelected(parent: AdapterView<*>?) {}
+                }
+            }
+            body.addView(spinner)
+        }
+
+        fun toggleRow(label: String, key: String, defaultOn: Boolean) {
+            body.addView(Switch(this).apply {
+                text = label
+                textSize = 14f
+                setTextColor(navy)
+                isChecked = prefs.getBoolean(key, defaultOn)
+                setOnCheckedChangeListener { _, checked ->
+                    prefs.edit().putBoolean(key, checked).apply()
+                }
+            })
+        }
+
+        val popupOptions = listOf(0, 100, 200, 300)
+        choiceRow(
+            "Key popup dismiss delay",
+            popupOptions.map { if (it == 0) "Default (no delay)" else "${it}ms" },
+            popupOptions.indexOf(prefs.getInt(Prefs.KEY_POPUP_DELAY, 0)).coerceAtLeast(0)
+        ) { prefs.edit().putInt(Prefs.KEY_POPUP_DELAY, popupOptions[it]).apply() }
+
+        toggleRow("Keypress vibration", Prefs.KEY_VIBRATION_ON, true)
+        val vibrationOptions = listOf(5, 10, 15, 25, 40)
+        choiceRow(
+            "Keypress vibration duration",
+            vibrationOptions.map { "${it}ms" },
+            vibrationOptions.indexOf(prefs.getInt(Prefs.KEY_VIBRATION_MS, 15)).coerceAtLeast(0)
+        ) { prefs.edit().putInt(Prefs.KEY_VIBRATION_MS, vibrationOptions[it]).apply() }
+
+        toggleRow("Keypress sound", Prefs.KEY_SOUND_ON, false)
+        val volumeOptions = listOf(0.3f, 0.6f, 1.0f)
+        choiceRow(
+            "Keypress sound volume",
+            listOf("Low", "Medium", "High"),
+            volumeOptions.indexOf(prefs.getFloat(Prefs.KEY_SOUND_VOLUME, 0.6f)).coerceAtLeast(0)
+        ) { prefs.edit().putFloat(Prefs.KEY_SOUND_VOLUME, volumeOptions[it]).apply() }
+
+        val longPressOptions = listOf(200, 300, 400, 500)
+        choiceRow(
+            "Key long press delay",
+            longPressOptions.map { "${it}ms" },
+            longPressOptions.indexOf(prefs.getInt(Prefs.KEY_LONG_PRESS_MS, 300)).coerceAtLeast(0)
+        ) { prefs.edit().putInt(Prefs.KEY_LONG_PRESS_MS, longPressOptions[it]).apply() }
+
+        val spaceCursorOptions = listOf(500, 750, 1000, 1500)
+        choiceRow(
+            "Space cursor long press delay",
+            spaceCursorOptions.map { "${it}ms" },
+            spaceCursorOptions.indexOf(
+                prefs.getInt(Prefs.KEY_SPACE_CURSOR_MS, 1000)
+            ).coerceAtLeast(0)
+        ) { prefs.edit().putInt(Prefs.KEY_SPACE_CURSOR_MS, spaceCursorOptions[it]).apply() }
+
+        val spaceSpeedOptions = listOf(50, 100, 150, 200, 300)
+        choiceRow(
+            "Space cursor speed",
+            spaceSpeedOptions.map { it.toString() },
+            spaceSpeedOptions.indexOf(
+                prefs.getInt(Prefs.KEY_SPACE_CURSOR_SPEED, 150)
+            ).coerceAtLeast(0)
+        ) { prefs.edit().putInt(Prefs.KEY_SPACE_CURSOR_SPEED, spaceSpeedOptions[it]).apply() }
+
+        toggleRow(
+            "Emoji for physical keyboard (Alt key shows the emoji panel)",
+            Prefs.KEY_EMOJI_PHYSICAL, true
+        )
+        toggleRow(
+            "Show typed word as the first suggestion in phonetic mode",
+            Prefs.KEY_SHOW_TYPED, false
+        )
+
+        // Voice typing itself arrives in a later phase; the engine choice
+        // is stored now. Engines are listed from the system if queryable.
+        val voiceEngines = mutableListOf("System default")
+        try {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            packageManager.queryIntentActivities(intent, 0).forEach { info ->
+                val label = info.loadLabel(packageManager).toString()
+                if (label.isNotBlank() && label !in voiceEngines) voiceEngines.add(label)
+            }
+        } catch (e: Exception) {
+            // Keep "System default" only.
+        }
+        val savedEngine = prefs.getString(Prefs.KEY_VOICE_ENGINE, "System default")
+        choiceRow(
+            "Voice typing engine (voice typing comes in a later version)",
+            voiceEngines,
+            voiceEngines.indexOf(savedEngine).coerceAtLeast(0)
+        ) { prefs.edit().putString(Prefs.KEY_VOICE_ENGINE, voiceEngines[it]).apply() }
+
         body.addView(sectionTitle("About & licences"))
         body.addView(bodyText(
-            "UDC Keyboard v0.2.0 — offline, no permissions needed, your typing never leaves the phone.\n\n" +
+            "UDC Keyboard v0.3.0 — offline; the only permission is vibration for keypress feedback. Your typing never leaves the phone.\n\n" +
                 "Phonetic engine: Ridmik Parser, Copyright (c) 2012 Shamim Hasnath, " +
                 "used under the BSD-3-Clause licence.\n\n" +
-                "Jatiyo layout follows the Bangladesh national standard (BDS 1738) key positions."
+                "Jatiyo follows the Bangladesh national standard (BDS 1738); Probhat follows the standard Probhat key positions (xkeyboard-config)."
         ))
 
         root.addView(ScrollView(this).apply { addView(body) })

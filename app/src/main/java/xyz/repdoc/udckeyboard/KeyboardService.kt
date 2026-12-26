@@ -1,6 +1,7 @@
 package xyz.repdoc.udckeyboard
 
 import android.content.Context
+import android.content.Intent
 import android.inputmethodservice.InputMethodService
 import android.view.KeyEvent
 import android.view.View
@@ -8,9 +9,14 @@ import android.view.inputmethod.EditorInfo
 import net.hasnath.ridmikparser.RidmikParser
 
 /**
- * UDC Keyboard IME — vertical slice:
- * phonetic (অভ্র) via Ridmik Parser (BSD-3-Clause) + English,
- * spacebar swipe switches layout, symbol layer, simple emoji panel.
+ * UDC Keyboard IME: phonetic (অভ্র) via Ridmik Parser (BSD-3-Clause),
+ * Jatiyo, Probhat and English layouts, spacebar swipe switches layout,
+ * suggestion strip, symbol layer, simple emoji panel.
+ *
+ * Suggestions (phase 3): parser conversion first (or the typed Roman
+ * first when "Show typed word" is on), then learned words matching the
+ * typed Roman prefix, then own common-word list matching the converted
+ * Bangla prefix. Next-word/bigram prediction is not in this phase.
  */
 class KeyboardService : InputMethodService(), KeyboardListener {
 
@@ -32,7 +38,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         composing.clear()
         keyboardView?.let {
             applyTheme(it)
-            it.suggestion = ""
+            it.candidates = emptyList()
             val enabled = Prefs.enabledLayouts(this)
             if (it.baseMode() !in enabled) it.setMode(enabled.first())
         }
@@ -44,8 +50,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
     }
 
     private fun applyTheme(view: KeyboardView) {
-        val dark = getSharedPreferences(Prefs.NAME, Context.MODE_PRIVATE)
-            .getBoolean(Prefs.KEY_DARK_THEME, false)
+        val dark = Prefs.prefs(this).getBoolean(Prefs.KEY_DARK_THEME, false)
         view.theme = if (dark) KeyboardTheme.DARK_NAVY else KeyboardTheme.LIGHT
     }
 
@@ -53,6 +58,23 @@ class KeyboardService : InputMethodService(), KeyboardListener {
 
     private fun candidate(): String =
         if (composing.isEmpty()) "" else parser.toBangla(composing.toString())
+
+    private fun refreshCandidates() {
+        val view = keyboardView ?: return
+        if (composing.isEmpty() || !isPhonetic()) {
+            view.candidates = emptyList()
+            return
+        }
+        val roman = composing.toString()
+        val converted = candidate()
+        val showTyped = Prefs.prefs(this).getBoolean(Prefs.KEY_SHOW_TYPED, false)
+        val list = mutableListOf<String>()
+        if (showTyped) list.add(roman)
+        list.add(converted)
+        list.addAll(learnedDb.matchesForPrefix(roman))
+        list.addAll(CommonWords.matchesForPrefix(converted))
+        view.candidates = list.distinct().take(5)
+    }
 
     private fun updateComposing() {
         val ic = currentInputConnection ?: return
@@ -62,7 +84,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         } else {
             ic.setComposingText(cand, 1)
         }
-        keyboardView?.suggestion = cand
+        refreshCandidates()
     }
 
     private fun commitComposing() {
@@ -70,19 +92,20 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         val cand = candidate()
         learnedDb.record(composing.toString(), cand)
         composing.clear()
-        keyboardView?.suggestion = ""
+        keyboardView?.candidates = emptyList()
         val ic = currentInputConnection ?: return
         ic.commitText(cand, 1)
     }
 
-    // Jatiyo automatic vowel forming (as in m17n bn-national-jatiya): a vowel
-    // sign typed where no consonant precedes becomes the independent vowel.
+    // Automatic vowel forming (as in m17n bn-national-jatiya): a vowel
+    // sign typed where no consonant precedes becomes the independent
+    // vowel. Applies to Jatiyo and Probhat kar keys.
     private val karToIndependent = mapOf(
         "া" to "আ", "ি" to "ই", "ী" to "ঈ", "ু" to "উ", "ূ" to "ঊ",
         "ৃ" to "ঋ", "ে" to "এ", "ৈ" to "ঐ", "ো" to "ও", "ৌ" to "ঔ"
     )
 
-    private fun jatiyoOutput(text: String): String {
+    private fun fixedLayoutOutput(text: String): String {
         val independent = karToIndependent[text] ?: return text
         val ic = currentInputConnection ?: return independent
         val before = ic.getTextBeforeCursor(1, 0)
@@ -102,7 +125,10 @@ class KeyboardService : InputMethodService(), KeyboardListener {
             updateComposing()
         } else {
             commitComposing()
-            val out = if (keyboardView?.baseMode() == LayoutMode.JATIYO) jatiyoOutput(text) else text
+            val base = keyboardView?.baseMode()
+            val out = if (base == LayoutMode.JATIYO || base == LayoutMode.PROBHAT) {
+                fixedLayoutOutput(text)
+            } else text
             ic.commitText(out, 1)
         }
     }
@@ -125,24 +151,44 @@ class KeyboardService : InputMethodService(), KeyboardListener {
     override fun onSpace() {
         val ic = currentInputConnection ?: return
         if (composing.isNotEmpty()) {
+            // Space always commits the parser conversion, even when
+            // "Show typed word" puts the Roman first in the strip.
             val cand = candidate()
             learnedDb.record(composing.toString(), cand)
             composing.clear()
-            keyboardView?.suggestion = ""
+            keyboardView?.candidates = emptyList()
             ic.commitText("$cand ", 1)
         } else {
             ic.commitText(" ", 1)
         }
     }
 
-    override fun onSuggestionTap() {
+    override fun onCandidateTap(text: String) {
         val ic = currentInputConnection ?: return
         if (composing.isEmpty()) return
-        val cand = candidate()
-        learnedDb.record(composing.toString(), cand)
+        val roman = composing.toString()
+        // Only Bangla choices are learned; tapping the typed Roman word
+        // commits it as-is and teaches nothing.
+        if (text != roman) learnedDb.record(roman, text)
         composing.clear()
-        keyboardView?.suggestion = ""
-        ic.commitText("$cand ", 1)
+        keyboardView?.candidates = emptyList()
+        ic.commitText("$text ", 1)
+    }
+
+    override fun onCursorMove(steps: Int) {
+        val ic = currentInputConnection ?: return
+        if (composing.isNotEmpty()) commitComposing()
+        val code = if (steps > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
+        repeat(kotlin.math.abs(steps)) {
+            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+        }
+    }
+
+    override fun onOpenSettings() {
+        val intent = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(intent)
     }
 
     override fun onSpaceSwipe() {
@@ -152,6 +198,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         if (enabled.size < 2) return
         val idx = enabled.indexOf(view.baseMode())
         view.setMode(enabled[(idx + 1) % enabled.size])
+        view.candidates = emptyList()
     }
 
     override fun onEnter() {
@@ -167,5 +214,21 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         } else {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
         }
+    }
+
+    /**
+     * "Emoji for physical keyboard": pressing the physical Alt key toggles
+     * the emoji panel. Only reachable with a hardware keyboard attached.
+     */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        val emojiPhysical = Prefs.prefs(this)
+            .getBoolean(Prefs.KEY_EMOJI_PHYSICAL, true)
+        if (emojiPhysical &&
+            (keyCode == KeyEvent.KEYCODE_ALT_LEFT || keyCode == KeyEvent.KEYCODE_ALT_RIGHT)
+        ) {
+            keyboardView?.toggleEmojiPanel()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
     }
 }

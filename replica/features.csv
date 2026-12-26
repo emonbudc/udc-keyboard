@@ -1,10 +1,10 @@
 feature,area,priority,original,clone,notes
 Onboarding enable + set default IME,Setup,must,yes,partial,v0.1.0 slice: enable/default/test field; device test pending
 Bangla phonetic keyboard (Avro-style),Typing,must,yes,partial,v0.1.0 slice via Ridmik Parser BSD-3-Clause; device test pending
-English QWERTY with quick Bangla/English switch,Typing,must,yes,partial,v0.2.0: spacebar swipe cycles enabled layouts Avro/Jatiyo/English; device test pending
+English QWERTY with quick Bangla/English switch,Typing,must,yes,partial,v0.3.0: spacebar swipe cycles enabled layouts Avro/Jatiyo/Probhat/English; device test pending
 National (Jatiyo) layout,Typing,must,yes,partial,"v0.2.0: BDS 1738 keymap (xkb bd + chart cross-check), shift layer, auto vowel forming; device test pending"
-Probhat layout,Typing,should,yes,no,Play feature 2
-Word suggestion while composing,Suggestion,must,yes,partial,"v0.1.0 slice: single Bangla candidate in strip, no dictionary ranking yet"
+Probhat layout,Typing,should,yes,partial,"v0.3.0: xkb bd(probhat)/in(ben_probhat) + KeysLingo chart cross-check, 12/9/9 mobile rows, default off in picker; device test pending"
+Word suggestion while composing,Suggestion,must,yes,partial,"v0.3.0: strip shows parser conversion + learned words + own 370-word common list, tap commits; device test pending"
 Next word suggestion,Suggestion,should,yes,no,Play feature 6
 Emoji in suggestions,Suggestion,could,yes,no,Play feature 7
 Full emoji panel,Emoji,should,yes,partial,"v0.1.0 slice: small common-emoji grid only, no categories/recent"
@@ -17,10 +17,10 @@ Clipboard recent copied texts,Clipboard,should,yes,no,Play feature 10
 Quick text editing options,Editing,should,yes,no,Play feature 11
 Arabic language add-on,Language,could,yes,no,Play feature 12
 Chakma language add-on,Language,could,yes,no,Play feature 12
-Cursor move by holding/dragging space key,Editing,should,yes,no,Play feature 13
+Cursor move by holding/dragging space key,Editing,should,yes,partial,v0.3.0: hold spacebar past delay then drag; delay/speed in Advanced settings; device test pending
 Keyboard height portrait/landscape separate,Settings,should,yes,no,Play feature 14
 Contact-name suggestions (toggleable),Suggestion,could,yes,no,Play permission explanation
-User dictionary learned words,Suggestion,should,yes,partial,"v0.2.0 foundation: SQLite learned_words written on phonetic commit, count+clear in settings; not used for suggestions yet"
+User dictionary learned words,Suggestion,should,yes,partial,"v0.3.0: learned words now used in suggestion strip (roman prefix, by count); count+clear in settings"
 GIF panel,Emoji,could,unknown,no,Third-party claim only; not in Play feature list - unverified
 Ridmik brand/logo/theme assets,Brand,could,yes,skip,Their IP - clean-room exclusion
 Their dictionary/prediction data,Data,could,yes,skip,Proprietary data - build own wordlist

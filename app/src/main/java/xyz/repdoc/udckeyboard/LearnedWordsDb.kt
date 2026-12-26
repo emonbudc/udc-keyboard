@@ -60,6 +60,18 @@ class LearnedWordsDb(context: Context) :
         ).use { c -> return if (c.moveToFirst()) c.getInt(0) else 0 }
     }
 
+    /** Learned Bangla words whose typed Roman starts with [romanPrefix], most used first. */
+    fun matchesForPrefix(romanPrefix: String, limit: Int = 5): List<String> {
+        if (romanPrefix.isBlank()) return emptyList()
+        val result = mutableListOf<String>()
+        readableDatabase.rawQuery(
+            "SELECT bangla FROM learned_words WHERE roman LIKE ? " +
+                "ORDER BY count DESC, last_used DESC LIMIT ?",
+            arrayOf("$romanPrefix%", limit.toString())
+        ).use { c -> while (c.moveToNext()) result.add(c.getString(0)) }
+        return result
+    }
+
     fun totalWords(): Int {
         readableDatabase.rawQuery("SELECT COUNT(*) FROM learned_words", null)
             .use { c -> return if (c.moveToFirst()) c.getInt(0) else 0 }

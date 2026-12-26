@@ -6,7 +6,7 @@ Built with original code and design. The phonetic engine uses the open-source **
 
 ## Status
 
-v0.2.0: onboarding and settings, Avro phonetic, Jatiyo (National, BDS 1738) and English layouts with a layout picker, spacebar swipe to cycle enabled layouts, suggestion strip, symbol layer, simple emoji panel, learned-words foundation, light theme by default with a dark-navy option. Planning documents live in `replica/`.
+v0.3.0: onboarding and settings (including Advanced: key popup, vibration, sound, long-press and space-cursor delays, show typed word, voice engine choice), Avro phonetic with suggestion strip (learned words + own common-word list), Jatiyo (National, BDS 1738), Probhat and English layouts with a layout picker, spacebar swipe to cycle enabled layouts, spacebar hold-drag cursor movement, key popup, symbol layer, simple emoji panel, light theme by default with a dark-navy option. Planning documents live in `replica/`.
 
 ## Build
 
@@ -14,6 +14,6 @@ Compilation happens only on GitHub Actions (`.github/workflows/build.yml`) — n
 
 ## Principles
 
-- Offline-first: typing data never leaves the phone, no account needed, no permissions.
+- Offline-first: typing data never leaves the phone, no account needed; the only permission is vibration for keypress feedback.
 - No secrets or keystores in this repository.
 - README and app UI are always in English; Bangla appears only as typed/suggestion content and layout names.
