@@ -33,7 +33,14 @@ android {
         getByName("main") {
             // Vendored Ridmik Parser (BSD-3-Clause, see THIRD_PARTY_NOTICES.md)
             java.srcDirs("src/main/java", "../third_party/ridmik-parser/src")
-            java.exclude("net/hasnath/ridmikparser/test/**")
         }
     }
+}
+
+// Vendored parser's own JUnit tests are not part of the app compile.
+tasks.withType<JavaCompile>().configureEach {
+    exclude("net/hasnath/ridmikparser/test/**")
+}
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+    exclude("net/hasnath/ridmikparser/test/**")
 }
