@@ -1,15 +1,15 @@
 feature,area,priority,original,clone,notes
-Onboarding enable + set default IME,Setup,must,yes,no,Inferred from Android IME setup guides; not device-verified
-Bangla phonetic keyboard (Avro-style),Typing,must,yes,no,Play feature 1
-English QWERTY with quick Bangla/English switch,Typing,must,yes,no,Spacebar swipe per official site + guides
+Onboarding enable + set default IME,Setup,must,yes,partial,v0.1.0 slice: enable/default/test field; device test pending
+Bangla phonetic keyboard (Avro-style),Typing,must,yes,partial,v0.1.0 slice via Ridmik Parser BSD-3-Clause; device test pending
+English QWERTY with quick Bangla/English switch,Typing,must,yes,partial,v0.1.0 slice: spacebar swipe switch; device test pending
 National (Jatiyo) layout,Typing,must,yes,no,Play feature 2
 Probhat layout,Typing,should,yes,no,Play feature 2
-Word suggestion while composing,Suggestion,must,yes,no,Inferred from phonetic + prediction claims
+Word suggestion while composing,Suggestion,must,yes,partial,"v0.1.0 slice: single Bangla candidate in strip, no dictionary ranking yet"
 Next word suggestion,Suggestion,should,yes,no,Play feature 6
 Emoji in suggestions,Suggestion,could,yes,no,Play feature 7
-Full emoji panel,Emoji,should,yes,no,Play feature 3
+Full emoji panel,Emoji,should,yes,partial,"v0.1.0 slice: small common-emoji grid only, no categories/recent"
 Continuous voice typing,Voice,should,yes,no,Play feature 4; needs mic+internet permission
-Themes + theme store,Theme,should,yes,no,Play feature 5; catalogue itself skip (their assets)
+Themes + theme store,Theme,should,yes,partial,"v0.1.0 slice: light default + dark-navy toggle only, no store"
 Theme builder (custom/photo theme),Theme,could,yes,no,Official site; own implementation only
 Number pad,Typing,could,yes,no,Play feature 8
 Number row small/large extra row,Typing,should,yes,no,Play feature 9
