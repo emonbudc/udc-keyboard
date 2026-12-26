@@ -13,7 +13,6 @@ on:
       - 'settings.gradle.kts'
       - 'gradle/**'
       - 'gradlew'
-      - '.github/workflows/build.yml'
   workflow_dispatch:
 
 permissions:
