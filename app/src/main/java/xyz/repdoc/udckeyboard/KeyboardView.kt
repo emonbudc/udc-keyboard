@@ -18,9 +18,9 @@ import android.view.MotionEvent
 import android.view.View
 import kotlin.math.abs
 
-enum class LayoutMode { PHONETIC, JATIYO, PROBHAT, ENGLISH, SYMBOLS, SYMBOLS2, EMOJI }
+enum class LayoutMode { PHONETIC, JATIYO, PROBHAT, ENGLISH, SYMBOLS, SYMBOLS2, EMOJI, NUMBER_PAD }
 
-enum class KeyType { CHAR, SHIFT, BACKSPACE, SPACE, ENTER, SYMBOL_TOGGLE, SYMBOL_PAGE, EMOJI_TOGGLE, COMMA, PERIOD, GLOBE }
+enum class KeyType { CHAR, SHIFT, BACKSPACE, SPACE, ENTER, SYMBOL_TOGGLE, SYMBOL_PAGE, EMOJI_TOGGLE, COMMA, PERIOD, GLOBE, PAD_SCRIPT }
 
 /** Panels that replace the key area (phase 4). */
 enum class Panel { NONE, CLIPBOARD, QUICK_EDIT }
@@ -61,6 +61,8 @@ interface KeyboardListener {
     /** Top pill: true = Bangla (last used Bangla layout), false = English. */
     fun onLayoutPick(bangla: Boolean)
     fun onVoice()
+    /** Open the dedicated number pad (service commits composing first). */
+    fun onOpenNumberPad()
 }
 
 /**
@@ -139,6 +141,7 @@ class KeyboardView(context: Context) : View(context) {
     private var placed: List<PlacedKey> = emptyList()
     private var stripRect = RectF()
     private var candidateRects: List<Pair<String, RectF>> = emptyList()
+    private var numberPadIconRect = RectF()
     private var clipboardIconRect = RectF()
     private var editIconRect = RectF()
     private var gearRect = RectF()
@@ -175,6 +178,11 @@ class KeyboardView(context: Context) : View(context) {
     private var clearArmedUntil = 0L
     // Emoji panel returns to wherever it was opened from, symbols included.
     private var emojiReturnMode: LayoutMode = LayoutMode.PHONETIC
+    // Number pad (v0.6.3): ABC returns to wherever the pad was opened
+    // from; digit script follows the layout on open, the ১২৩/123 key
+    // toggles it for the rest of that pad session.
+    private var padReturnMode: LayoutMode = LayoutMode.PHONETIC
+    private var padBanglaDigits: Boolean = true
     private var pressed: PlacedKey? = null
     private var popup: PlacedKey? = null
     private var popupLabel: String? = null
@@ -230,15 +238,24 @@ class KeyboardView(context: Context) : View(context) {
         if (newMode == LayoutMode.EMOJI && mode != LayoutMode.EMOJI) {
             emojiReturnMode = mode
         }
-        if (newMode == LayoutMode.SYMBOLS || newMode == LayoutMode.SYMBOLS2 ||
-            newMode == LayoutMode.EMOJI) {
-            if (mode != LayoutMode.SYMBOLS && mode != LayoutMode.SYMBOLS2 && mode != LayoutMode.EMOJI) previousMode = mode
-        } else {
+        if (newMode == LayoutMode.NUMBER_PAD && mode != LayoutMode.NUMBER_PAD &&
+            mode != LayoutMode.EMOJI) {
+            padReturnMode = mode
+        }
+        // previousMode is always the last letter layout; symbol pages,
+        // the emoji panel and the number pad never overwrite it, so
+        // baseMode()/layoutName() stay meaningful from any of them.
+        val letterModes = listOf(LayoutMode.PHONETIC, LayoutMode.JATIYO,
+            LayoutMode.PROBHAT, LayoutMode.ENGLISH)
+        if (newMode in letterModes) {
             previousMode = newMode
+        } else if (mode in letterModes) {
+            previousMode = mode
         }
         contentDescription = "UDC Keyboard, " + when (newMode) {
             LayoutMode.EMOJI -> "emoji panel"
             LayoutMode.SYMBOLS, LayoutMode.SYMBOLS2 -> "symbols"
+            LayoutMode.NUMBER_PAD -> "number pad"
             else -> layoutName() + " layout"
         }
         shiftState = ShiftState.OFF
@@ -256,7 +273,12 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     fun toggleEmojiPanel() =
-        setMode(if (mode == LayoutMode.EMOJI) previousMode else LayoutMode.EMOJI)
+        setMode(if (mode == LayoutMode.EMOJI) emojiReturnMode else LayoutMode.EMOJI)
+
+    /** Close the number pad back to wherever it was opened from. */
+    fun closeNumberPad() {
+        if (mode == LayoutMode.NUMBER_PAD) setMode(padReturnMode)
+    }
 
     /**
      * Shift tap behaviour (owner clarification): single tap = one-shot
@@ -280,7 +302,20 @@ class KeyboardView(context: Context) : View(context) {
 
     fun baseMode(): LayoutMode =
         if (mode == LayoutMode.SYMBOLS || mode == LayoutMode.SYMBOLS2 ||
-            mode == LayoutMode.EMOJI) previousMode else mode
+            mode == LayoutMode.EMOJI || mode == LayoutMode.NUMBER_PAD)
+            previousMode else mode
+
+    /**
+     * Open the dedicated number pad. Digit script follows the current
+     * layout (Bangla layouts -> ১-০, English -> 1-0) unless forced —
+     * pure number fields force Latin digits, which amount/calculator
+     * fields accept; the ১২৩ key can still switch.
+     */
+    fun openNumberPad(banglaDigits: Boolean? = null) {
+        padBanglaDigits = banglaDigits ?: (baseMode() != LayoutMode.ENGLISH)
+        candidates = emptyList()
+        setMode(LayoutMode.NUMBER_PAD)
+    }
 
     fun layoutName(): String = when (baseMode()) {
         LayoutMode.PHONETIC -> "অভ্র"
@@ -452,6 +487,57 @@ class KeyboardView(context: Context) : View(context) {
                 ) +
                 listOf(Key("⌫", type = KeyType.BACKSPACE, weight = 1.5f)),
             bottomRow(symbolMode = true)
+        )
+    }
+
+    /**
+     * Dedicated number pad (v0.6.3, owner request; clean-room behaviour,
+     * own arrangement and design). Four large rows filling the same
+     * total height as the layout it replaced:
+     *   +  1 2 3  ⌫
+     *   −  4 5 6  %
+     *   ×  7 8 9  =
+     *   ÷  ABC ১২৩ . 0 space enter
+     * Operators display − × ÷ but insert ASCII - * / so calculator and
+     * amount fields accept them; the glyphs themselves are on long-press
+     * (× -> ·, ÷ -> ∶, − -> –, + -> ±). Digits insert in the active
+     * script, other script on long-press; % long-press ‰, . long-press
+     * comma (then :), = long-press ≠ ≈ ≤ ≥ ( ). ABC returns to wherever
+     * the pad was opened from; the script key label shows the other
+     * script (১২৩ while Latin digits are active).
+     */
+    private fun numberPadRows(): List<List<Key>> {
+        val banglaDigits = listOf("১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯", "০")
+        val latinDigits = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
+        val main = if (padBanglaDigits) banglaDigits else latinDigits
+        val other = if (padBanglaDigits) latinDigits else banglaDigits
+        fun digit(i: Int, weight: Float = 1.2f) =
+            Key(main[i], hint = other[i], weight = weight, output = main[i])
+        fun op(label: String, output: String, hint: String) =
+            Key(label, hint = hint, weight = 1.1f, output = output)
+        return listOf(
+            listOf(
+                op("+", "+", "±"), digit(0), digit(1), digit(2),
+                Key("⌫", type = KeyType.BACKSPACE, weight = 1.1f)
+            ),
+            listOf(
+                op("−", "-", "–"), digit(3), digit(4), digit(5),
+                Key("%", hint = "‰", weight = 1.1f, output = "%")
+            ),
+            listOf(
+                op("×", "*", "·"), digit(6), digit(7), digit(8),
+                Key("=", hint = "≠", weight = 1.1f, output = "=")
+            ),
+            listOf(
+                op("÷", "/", "∶"),
+                Key("ABC", type = KeyType.SYMBOL_TOGGLE, weight = 1.1f),
+                Key(if (padBanglaDigits) "123" else "১২৩",
+                    type = KeyType.PAD_SCRIPT, weight = 1.1f),
+                Key(".", hint = ",", weight = 0.9f, output = "."),
+                digit(9, weight = 1.1f),
+                Key(layoutName(), type = KeyType.SPACE, weight = 1.2f),
+                Key("", type = KeyType.ENTER, weight = 1.1f)
+            )
         )
     }
 
@@ -787,13 +873,14 @@ class KeyboardView(context: Context) : View(context) {
         LayoutMode.PROBHAT -> probhatRows()
         LayoutMode.SYMBOLS -> symbolRows()
         LayoutMode.SYMBOLS2 -> symbolRows2()
+        LayoutMode.NUMBER_PAD -> numberPadRows()
         LayoutMode.EMOJI -> emptyList() // emoji panel draws itself
     }
 
     private fun rows(): List<List<Key>> {
         val base = rowsFor(mode)
         val numberRowOn = prefs().getBoolean(Prefs.KEY_NUMBER_ROW, false)
-        return if (numberRowOn && mode != LayoutMode.SYMBOLS && mode != LayoutMode.SYMBOLS2 && mode != LayoutMode.EMOJI) {
+        return if (numberRowOn && mode != LayoutMode.SYMBOLS && mode != LayoutMode.SYMBOLS2 && mode != LayoutMode.EMOJI && mode != LayoutMode.NUMBER_PAD) {
             listOf(numberRow()) + base
         } else base
     }
@@ -817,12 +904,23 @@ class KeyboardView(context: Context) : View(context) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
         val keyH = keyHeight()
         val stripH = stripHeight()
-        // Emoji panel keeps exactly the height of the layout it replaced
-        // (including the optional number row), so nothing jumps.
-        val rowCount = if (mode == LayoutMode.EMOJI) {
-            val numberRowOn = prefs().getBoolean(Prefs.KEY_NUMBER_ROW, false)
-            rowsFor(previousMode).size + if (numberRowOn) 1 else 0
-        } else rows().size
+        // Emoji panel and number pad keep exactly the height of the
+        // layout they replaced (including the optional number row), so
+        // nothing jumps. The pad's four rows stretch to fill it.
+        val rowCount = when (mode) {
+            LayoutMode.EMOJI -> {
+                val numberRowOn = prefs().getBoolean(Prefs.KEY_NUMBER_ROW, false)
+                rowsFor(previousMode).size + if (numberRowOn) 1 else 0
+            }
+            LayoutMode.NUMBER_PAD -> {
+                val numberRowOn = prefs().getBoolean(Prefs.KEY_NUMBER_ROW, false)
+                val returnIsLetter = padReturnMode != LayoutMode.SYMBOLS &&
+                    padReturnMode != LayoutMode.SYMBOLS2
+                rowsFor(padReturnMode).size +
+                    if (numberRowOn && returnIsLetter) 1 else 0
+            }
+            else -> rows().size
+        }
         val height = (stripH + rowCount * (keyH + dp(6f)) + dp(10f)).toInt()
         setMeasuredDimension(width, height)
     }
@@ -838,7 +936,7 @@ class KeyboardView(context: Context) : View(context) {
         val pillBottom = stripH - dp(5f)
         // Narrow screens give the centre pill more room (candidates and
         // toolbar icons were squeezed to ~31dp at 320dp width).
-        val leftW = minOf(dp(104f), width * 0.30f)
+        val leftW = minOf(dp(96f), width * 0.30f)
         val rightW = minOf(dp(96f), width * 0.28f)
         leftPillRect = RectF(sidePad, pillTop, sidePad + leftW, pillBottom)
         rightPillRect = RectF(width - sidePad - rightW, pillTop,
@@ -853,14 +951,19 @@ class KeyboardView(context: Context) : View(context) {
             rightPillRect.centerX(), pillBottom)
         micRect = RectF(rightPillRect.centerX(), pillTop,
             rightPillRect.right, pillBottom)
-        // Idle centre-pill icons: clipboard, quick-edit, gear.
-        val iconW = minOf(dp(46f), centrePillRect.width() / 3f)
-        val iconsLeft = centrePillRect.centerX() - iconW * 1.5f
-        clipboardIconRect = RectF(iconsLeft, pillTop, iconsLeft + iconW, pillBottom)
-        editIconRect = RectF(iconsLeft + iconW, pillTop,
+        // Idle centre-pill icons: number pad, clipboard, quick-edit,
+        // gear. Each keeps a 48dp target where the pill allows and
+        // shrinks gracefully on narrow screens (320dp: ~29dp each —
+        // three pills plus four icons leave no more room).
+        val iconW = minOf(dp(48f), centrePillRect.width() / 4f)
+        val iconsLeft = centrePillRect.centerX() - iconW * 2f
+        numberPadIconRect = RectF(iconsLeft, pillTop, iconsLeft + iconW, pillBottom)
+        clipboardIconRect = RectF(iconsLeft + iconW, pillTop,
             iconsLeft + iconW * 2f, pillBottom)
-        gearRect = RectF(iconsLeft + iconW * 2f, pillTop,
+        editIconRect = RectF(iconsLeft + iconW * 2f, pillTop,
             iconsLeft + iconW * 3f, pillBottom)
+        gearRect = RectF(iconsLeft + iconW * 3f, pillTop,
+            iconsLeft + iconW * 4f, pillBottom)
         // Candidate cells share the centre pill; each cell keeps at
         // least ~54dp so it stays tappable and readable on narrow
         // screens (5 candidates at 320dp were ~18dp wide each).
@@ -884,7 +987,20 @@ class KeyboardView(context: Context) : View(context) {
         // The optional number row is a plain 10-key row, so it follows
         // the same math; Probhat's 12-key top row stretches like others.
         val unit10 = (width - sidePad * 2f - gap * 9f) / 10f
-        for (row in rows()) {
+        // Number pad: four rows stretch over the full key area of the
+        // layout it replaced (height slider included), so pad keys are
+        // larger and the total height does not jump.
+        val padRows = rows()
+        val rowKeyH = if (mode == LayoutMode.NUMBER_PAD) {
+            val numberRowOn = prefs().getBoolean(Prefs.KEY_NUMBER_ROW, false)
+            val returnIsLetter = padReturnMode != LayoutMode.SYMBOLS &&
+                padReturnMode != LayoutMode.SYMBOLS2
+            val replacedRows = rowsFor(padReturnMode).size +
+                if (numberRowOn && returnIsLetter) 1 else 0
+            val totalH = replacedRows * keyH + (replacedRows - 1) * gap
+            (totalH - (padRows.size - 1) * gap) / padRows.size
+        } else keyH
+        for (row in padRows) {
             val totalWeight = row.sumOf { it.weight.toDouble() }.toFloat()
             val innerGaps = gap * (row.size - 1)
             val inset = row.size == 9 && row.all { it.weight == 1f }
@@ -894,10 +1010,10 @@ class KeyboardView(context: Context) : View(context) {
             var x = (width - contentWidth) / 2f
             for (key in row) {
                 val w = unit * key.weight
-                result.add(PlacedKey(key, RectF(x, y, x + w, y + keyH)))
+                result.add(PlacedKey(key, RectF(x, y, x + w, y + rowKeyH)))
                 x += w + gap
             }
-            y += keyH + gap
+            y += rowKeyH + gap
         }
         placed = result
         layoutPanel()
@@ -1344,6 +1460,15 @@ class KeyboardView(context: Context) : View(context) {
                 textPaint.isFakeBoldText = false
             }
             else -> {
+                textPaint.color =
+                    if (mode == LayoutMode.NUMBER_PAD) theme.accent
+                    else theme.textSecondary
+                textPaint.textSize = sp(13f)
+                textPaint.isFakeBoldText = true
+                ty = numberPadIconRect.centerY() -
+                    (textPaint.descent() + textPaint.ascent()) / 2f
+                canvas.drawText("123", numberPadIconRect.centerX(), ty, textPaint)
+                textPaint.isFakeBoldText = false
                 drawClipboardIcon(canvas, clipboardIconRect,
                     if (panel == Panel.CLIPBOARD) theme.accent else theme.textSecondary)
                 ty = editIconRect.centerY() -
@@ -1565,12 +1690,15 @@ class KeyboardView(context: Context) : View(context) {
                         if (cursorMode) theme.accent else theme.textSecondary
                     textPaint.textSize = sp(15f)
                     val textW = textPaint.measureText(label)
+                    // Narrow spacebar (number-pad bottom row): label
+                    // only, the glyph would overflow into neighbours.
+                    val showGlyph = !cursorMode && pk.rect.width() > dp(90f)
                     val iconCx = pk.rect.centerX() - textW / 2f - dp(18f)
-                    if (!cursorMode) drawKeyboardGlyph(canvas, iconCx, pk.rect.centerY())
+                    if (showGlyph) drawKeyboardGlyph(canvas, iconCx, pk.rect.centerY())
                     val ty = pk.rect.centerY() -
                         (textPaint.descent() + textPaint.ascent()) / 2f
                     canvas.drawText(label,
-                        pk.rect.centerX() + if (cursorMode) 0f else dp(12f), ty, textPaint)
+                        pk.rect.centerX() + if (showGlyph) dp(12f) else 0f, ty, textPaint)
                 }
                 else -> {
                     val label = keyLabel(key)
@@ -1582,12 +1710,23 @@ class KeyboardView(context: Context) : View(context) {
                     } else {
                         textPaint.color = theme.text
                         textPaint.textSize = when (key.type) {
-                            KeyType.SYMBOL_TOGGLE, KeyType.SYMBOL_PAGE -> sp(16f)
+                            KeyType.SYMBOL_TOGGLE, KeyType.SYMBOL_PAGE,
+                            KeyType.PAD_SCRIPT -> sp(16f)
                             KeyType.EMOJI_TOGGLE -> sp(21f)
                             else -> sp(20f)
                         }
                         textPaint.isFakeBoldText = key.type == KeyType.SYMBOL_TOGGLE ||
-                            key.type == KeyType.SYMBOL_PAGE
+                            key.type == KeyType.SYMBOL_PAGE ||
+                            key.type == KeyType.PAD_SCRIPT
+                        if (textPaint.isFakeBoldText) {
+                            var labelSp = 16f
+                            while (labelSp > 11f &&
+                                textPaint.measureText(displayLabel(label)) >
+                                pk.rect.width() - dp(6f)) {
+                                labelSp -= 1f
+                                textPaint.textSize = sp(labelSp)
+                            }
+                        }
                         val labelY = pk.rect.centerY() -
                             (textPaint.descent() + textPaint.ascent()) / 2f
                         canvas.drawText(displayLabel(label), pk.rect.centerX(),
@@ -1711,8 +1850,15 @@ class KeyboardView(context: Context) : View(context) {
             KeyType.COMMA -> l.onChar(",")
             KeyType.PERIOD -> l.onChar(key.label)
             KeyType.SYMBOL_TOGGLE ->
-                setMode(if (mode == LayoutMode.SYMBOLS ||
-                    mode == LayoutMode.SYMBOLS2) previousMode else LayoutMode.SYMBOLS)
+                setMode(when (mode) {
+                    LayoutMode.NUMBER_PAD -> padReturnMode
+                    LayoutMode.SYMBOLS, LayoutMode.SYMBOLS2 -> previousMode
+                    else -> LayoutMode.SYMBOLS
+                })
+            KeyType.PAD_SCRIPT -> {
+                padBanglaDigits = !padBanglaDigits
+                invalidate()
+            }
             KeyType.SYMBOL_PAGE ->
                 setMode(if (mode == LayoutMode.SYMBOLS2) LayoutMode.SYMBOLS
                     else LayoutMode.SYMBOLS2)
@@ -1754,6 +1900,7 @@ class KeyboardView(context: Context) : View(context) {
         candidateRects.isNotEmpty() ->
             candidateRects.firstOrNull { it.second.contains(x, y) }
                 ?.let { it.second to "" }
+        numberPadIconRect.contains(x, y) -> numberPadIconRect to "Number pad"
         clipboardIconRect.contains(x, y) -> clipboardIconRect to "Clipboard"
         editIconRect.contains(x, y) -> editIconRect to "Quick edit"
         gearRect.contains(x, y) -> gearRect to "Settings"
@@ -1771,6 +1918,7 @@ class KeyboardView(context: Context) : View(context) {
                 candidateRects.firstOrNull { it.second.contains(x, y) }
                     ?.let { l.onCandidateTap(it.first) }
             }
+            numberPadIconRect.contains(x, y) -> l.onOpenNumberPad()
             clipboardIconRect.contains(x, y) -> {
                 if (panel == Panel.CLIPBOARD) closePanel() else l.onRequestClipboard()
             }
@@ -1898,6 +2046,17 @@ class KeyboardView(context: Context) : View(context) {
                             override fun run() {
                                 val edit = longPressEditAction(pk.key)
                                 when {
+                                    // Long-press the 123 key opens the
+                                    // dedicated number pad (tap still
+                                    // opens the symbol layer).
+                                    pk.key.type == KeyType.SYMBOL_TOGGLE &&
+                                        pk.key.label == "123" -> {
+                                        longPressFired = true
+                                        popup = null
+                                        keyFeedback()
+                                        listener?.onOpenNumberPad()
+                                        invalidate()
+                                    }
                                     pk.key.type == KeyType.BACKSPACE -> {
                                         longPressFired = true
                                         listener?.onBackspace()

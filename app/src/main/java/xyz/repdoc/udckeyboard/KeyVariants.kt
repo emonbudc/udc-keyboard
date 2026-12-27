@@ -150,7 +150,7 @@ object KeyVariants {
         "¢" to listOf("$", "€", "£"),
         "^" to listOf("ˆ", "˄"),
         "_" to listOf("—", "‾"),
-        "=" to listOf("≠", "≈", "≤", "≥"),
+        "=" to listOf("≠", "≈", "≤", "≥", "(", ")"),
         "°" to listOf("º", "∘"),
         "√" to listOf("∜"),
         "π" to listOf("ϖ"),
@@ -160,7 +160,9 @@ object KeyVariants {
         "∞" to listOf("∝"),
         "≠" to listOf("=", "≈"),
         "," to listOf("‚", "„"),
-        "." to listOf("·", "‥"),
+        "." to listOf(":", "·", "…"),
+        // Number-pad minus sign (display −, inserts ASCII -).
+        "−" to listOf("—", "_", "‐"),
         "।" to listOf("·", "…")
     )
 

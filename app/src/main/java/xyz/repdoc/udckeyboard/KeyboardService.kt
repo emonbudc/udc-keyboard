@@ -120,15 +120,24 @@ class KeyboardService : InputMethodService(), KeyboardListener {
                     if (LayoutMode.ENGLISH in enabled) LayoutMode.ENGLISH
                     else enabled.first()
                 )
-                inputClass == InputType.TYPE_CLASS_NUMBER ||
-                    inputClass == InputType.TYPE_CLASS_PHONE ||
+                inputClass == InputType.TYPE_CLASS_NUMBER -> {
+                    // Pure number fields open the dedicated number pad
+                    // directly, Latin digits first (amount/calculator
+                    // fields accept those; ১২৩ key switches script).
+                    // Phone/date fields keep the symbol layer — they
+                    // need + * # and separators the pad does not carry.
+                    if (it.baseMode() !in enabled) it.setMode(enabled.first())
+                    it.openNumberPad(banglaDigits = false)
+                }
+                inputClass == InputType.TYPE_CLASS_PHONE ||
                     inputClass == InputType.TYPE_CLASS_DATETIME -> {
                     if (it.baseMode() !in enabled) it.setMode(enabled.first())
                     it.setMode(LayoutMode.SYMBOLS)
                 }
                 it.baseMode() !in enabled -> it.setMode(enabled.first())
                 it.mode == LayoutMode.SYMBOLS || it.mode == LayoutMode.SYMBOLS2 ||
-                    it.mode == LayoutMode.EMOJI ->
+                    it.mode == LayoutMode.EMOJI ||
+                    it.mode == LayoutMode.NUMBER_PAD ->
                     it.setMode(it.baseMode())
             }
             it.hasSelection = info != null &&
@@ -411,6 +420,27 @@ class KeyboardService : InputMethodService(), KeyboardListener {
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
         }
+    }
+
+    /**
+     * Dedicated number pad (v0.6.3): strip 123 icon or long-press on
+     * the 123 key. Any composing word is committed first; pad input
+     * then commits directly with no suggestions. Tapping the strip
+     * icon while the pad is open closes it back to the layout it was
+     * opened from. Allowed in password fields (digits only, Latin
+     * script from the English base layout there).
+     */
+    override fun onOpenNumberPad() {
+        val view = keyboardView ?: return
+        if (view.mode == LayoutMode.NUMBER_PAD) {
+            view.closeNumberPad()
+            return
+        }
+        commitComposing()
+        lastWord = ""
+        view.candidates = emptyList()
+        view.closePanel()
+        view.openNumberPad()
     }
 
     override fun onOpenSettings() {

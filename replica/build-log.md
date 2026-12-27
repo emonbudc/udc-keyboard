@@ -175,3 +175,16 @@ Owner video + কথা: "লং প্রেস করে ধরে রাখ�
 - versionCode 11, versionName 0.6.2।
 - Device test: owner-এর ফোনে বাকি।
 - Actions run 51996280605 — প্রথম attempt fail (Maven Central 429 Too Many Requests, dependency resolve হয়নি — code-এর ভুল নয়), rerun (attempt 2) success (commit 735e677)। APK 1299403 bytes, sha256 8dbdcccaa05aba74af0ae587c29a186575c923afd565fde880faa7cde5e8a78b।
+
+## v0.6.3 — dedicated number pad (owner request), 2026-12-27
+
+Owner অন্য keyboard-এর number pad-এর video দেখে: "alada dedicated number pad rakha jayna" — clean-room behaviour, design/code/arrangement নিজের (lavender/white/blue enter, dark theme-এও একই)।
+
+- Entry point দুটো: (1) top strip centre pill-এ idle অবস্থায় **123 icon** (number pad / clipboard / quick-edit / settings — চার icon; long-press-এ "Number pad" label; pad খোলা থাকলে icon accent রঙে, আবার tap করলে বন্ধ হয়ে আগের layout-এ ফেরে)। Centre pill-এ জায়গা করতে অ/En pill 104→96dp; icon target 412dp+ width-এ 48dp, 393dp-এ ~43dp, 320dp-এ ~27dp (তিন pill + চার icon-এ এর বেশি জায়গা নেই — সৎ residual)। (2) **123 key long-press** (tap আগের মতো symbol layer)।
+- Pad layout (নিজের সাজানো, বড় key): সারি ১ `+ ১ ২ ৩ ⌫`, সারি ২ `− ৪ ৫ ৬ %`, সারি ৩ `× ৭ ৮ ৯ =`, সারি ৪ `÷ ABC ১২৩ . ০ space enter` (English-এ অঙ্ক 1-0, script key-তে ১২৩)। Operator display − × ÷ কিন্তু insert হয় ASCII `- * /` (calculator/amount field যাতে নেয়); glyph long-press-এ (×→·, ÷→∶, −→–, +→±)। % long-press ‰, . long-press comma (তারপর :), = long-press ≠ ≈ ≤ ≥ ( ), অঙ্ক long-press অন্য script। Backspace repeat, popup preview, pressed feedback, haptics আগের setting অনুযায়ী।
+- মোট height আগের layout-এর সমানই (height slider সহ; number row on থাকলে pad-এর ৪ সারি সেই বাড়তি জায়গায় ছড়িয়ে key আরো বড় হয় — portrait-এ key height 52dp, number row সহ 66.5dp)। Top strip আগের মতোই থাকে। Layout math simulation 320–1280dp: digit key 320dp-এ 58dp চওড়া, bottom row 393dp-এ 40–54dp, 320dp-এ 32–42dp (সাত key-র সারি, height 52dp)।
+- Digit script: pad খোলার সময় layout অনুযায়ী (বাংলা layout-এ ১-০, English-এ 1-0), script key-র label অন্য script দেখায়, toggle ওই pad session জুড়ে থাকে (emoji/clipboard ঘুরে এলেও)। Composing শব্দ pad খোলার আগে commit হয়; pad input সরাসরি commit, suggestion নেই।
+- ABC pad যেখান থেকে খোলা সেখানেই ফেরায় (symbol layer থেকে খুললে symbol-এই)। Emoji panel pad থেকে খুললে pad-এই ফেরে (আগে physical-Alt toggle emoji থেকে letter layout-এ ফিরত — সেটাও ঠিক করা হয়েছে, এখন যেখান থেকে খোলা সেখানেই ফেরে); clipboard/quick-edit panel pad-এর উপর খোলে, বন্ধে pad-ই থাকে।
+- Field ধরন: **pure number field সরাসরি pad-এ খোলে, Latin অঙ্ক প্রথমে** (amount/calculator field বাংলা অঙ্ক নাও নিতে পারে; ১২৩ key দিয়ে বদলানো যায়)। Phone/date field আগের মতো symbol layer-এ (+ * # লাগে)। Password field-এ pad চলবে (শুধু অঙ্ক, English base বলে Latin script)।
+- versionCode 12, versionName 0.6.3।
+- Device test: owner-এর ফোনে বাকি।
