@@ -47,10 +47,12 @@ import net.hasnath.ridmikparser.RidmikParser
  *
  * Long-press x/c/v = Cut/Copy/Paste and the quick-edit panel act via
  * InputConnection. Any composing phonetic word is committed first, so
- * the action applies to real text. Long-press x/c/v with a selection
+ * the action applies to real text. Long-press x/c with a selection
  * acts on that selection only; with no selection it selects all text
- * first (Cut all / Copy all / Paste all — owner instruction, v0.4.2,
- * superseding v0.4.0 where cut/copy with no selection did nothing).
+ * first (Cut all / Copy all — owner instruction, v0.4.2, superseding
+ * v0.4.0 where cut/copy with no selection did nothing). Long-press v
+ * is plain paste at the cursor, replacing only the current selection
+ * if any (owner fix, v0.7.4 — Paste all wiped previous text).
  * The quick-edit panel's Cut/Copy/Paste keep acting on the selection
  * as-is.
  */
@@ -1418,15 +1420,16 @@ class KeyboardService : InputMethodService(), KeyboardListener {
             EditAction.CUT -> ic.performContextMenuAction(android.R.id.cut)
             EditAction.COPY -> ic.performContextMenuAction(android.R.id.copy)
             EditAction.PASTE -> {
-                ic.performContextMenuAction(android.R.id.paste)
-                captureClipboard()
+                // Paste at the cursor, replacing only the current
+                // selection if any. Empty clipboard = honest no-op,
+                // existing text/selection untouched.
+                if (hasClipboardText()) {
+                    ic.performContextMenuAction(android.R.id.paste)
+                    captureClipboard()
+                }
             }
-            EditAction.CUT_ALL -> cutCopyPasteAll(ic, android.R.id.cut)
-            EditAction.COPY_ALL -> cutCopyPasteAll(ic, android.R.id.copy)
-            EditAction.PASTE_ALL -> {
-                cutCopyPasteAll(ic, android.R.id.paste)
-                captureClipboard()
-            }
+            EditAction.CUT_ALL -> cutCopyAll(ic, android.R.id.cut)
+            EditAction.COPY_ALL -> cutCopyAll(ic, android.R.id.copy)
             EditAction.DELETE_WORD -> deleteWord()
             EditAction.SELECT_WORD -> selectWord()
         }
@@ -1437,13 +1440,19 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         scheduleTranslate()
     }
 
+    private fun hasClipboardText(): Boolean {
+        val clip = clipboardManager?.primaryClip
+        return clip != null && clip.itemCount > 0 &&
+            !clip.getItemAt(0).coerceToText(this).isNullOrEmpty()
+    }
+
     /**
-     * Long-press x/c/v: if the user already has a selection, act on that
-     * selection only; otherwise select all text first, then act (paste
-     * therefore replaces everything). No-ops honestly: empty field for
-     * cut/copy, empty clipboard for paste (selection left untouched).
+     * Long-press x/c: if the user already has a selection, act on that
+     * selection only; otherwise select all text first, then act.
+     * Empty field = honest no-op. (Paste never comes here — long-press
+     * v is plain paste at the cursor, owner fix v0.7.4.)
      */
-    private fun cutCopyPasteAll(
+    private fun cutCopyAll(
         ic: android.view.inputmethod.InputConnection, menuAction: Int
     ) {
         val selected = ic.getSelectedText(0)
@@ -1451,26 +1460,15 @@ class KeyboardService : InputMethodService(), KeyboardListener {
             ic.performContextMenuAction(menuAction)
             return
         }
-        if (menuAction == android.R.id.paste) {
-            val clip = clipboardManager?.primaryClip
-            val hasText = clip != null && clip.itemCount > 0 &&
-                !clip.getItemAt(0).coerceToText(this).isNullOrEmpty()
-            if (!hasText) return
-        }
         val extracted = ic.getExtractedText(ExtractedTextRequest(), 0)
         val text = extracted?.text
-        if (extracted != null && !text.isNullOrEmpty()) {
-            ic.setSelection(
-                extracted.startOffset,
-                extracted.startOffset + text.length
-            )
-        } else if (menuAction != android.R.id.paste) {
+        if (extracted == null || text.isNullOrEmpty()) {
             return // nothing to cut/copy
-        } else {
-            // Empty field: plain paste at the cursor.
-            ic.performContextMenuAction(menuAction)
-            return
         }
+        ic.setSelection(
+            extracted.startOffset,
+            extracted.startOffset + text.length
+        )
         ic.performContextMenuAction(menuAction)
     }
 
