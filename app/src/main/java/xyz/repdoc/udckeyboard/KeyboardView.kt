@@ -16,7 +16,10 @@ import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewConfiguration
+import android.widget.OverScroller
 import kotlin.math.abs
 
 enum class LayoutMode { PHONETIC, JATIYO, PROBHAT, ENGLISH, SYMBOLS, SYMBOLS2, EMOJI, NUMBER_PAD }
@@ -389,6 +392,33 @@ class KeyboardView(context: Context) : View(context) {
     // touching; idle cells have no outline/border/background — owner).
     private var pressedEmojiIdx = -1
     private var pressedVariantIdx = -1
+    // v0.7.5 emoji scroll fix (owner video: scrolling jumped, rows
+    // overlapped/gapped, highlight misplaced). Causes found: (1) the
+    // 10dp touch threshold was not compensated, so the grid jumped
+    // 10dp the moment scrolling started; (2) no fling/velocity, so
+    // fast swipes stopped dead and looked like jumps; (3) the pressed
+    // overlay stayed at the touch-down point while content scrolled
+    // under it; (4) wide ZWJ emoji glyphs could exceed their cell and
+    // overlap neighbours; (5) every frame re-ran full key layout and
+    // re-allocated the background gradient, costing frame time.
+    // Fix: ViewConfiguration touch slop subtracted from the drag,
+    // OverScroller fling with clamp, velocity tracking, pressed
+    // overlay cleared when scrolling starts, glyph width clamped to
+    // the cell, emoji draw skips key layout, gradient cached.
+    private val emojiScroller = OverScroller(context)
+    private var emojiVelocity: VelocityTracker? = null
+    private var emojiScrolling = false
+    private var bgShader: LinearGradient? = null
+    private var bgShaderKey = ""
+
+    override fun computeScroll() {
+        if (emojiScroller.computeScrollOffset()) {
+            emojiScroll = emojiScroller.currY.toFloat()
+                .coerceIn(0f, emojiMaxScroll())
+            invalidate()
+            postInvalidateOnAnimation()
+        }
+    }
 
     private fun dp(v: Float): Float = v * resources.displayMetrics.density
     private fun sp(v: Float): Float = v * resources.displayMetrics.scaledDensity
@@ -872,6 +902,13 @@ class KeyboardView(context: Context) : View(context) {
                     textPaint.textScaleX = 1f
                     textPaint.textSize =
                         cellW * if (idx == pressedEmojiIdx) 0.60f else 0.55f
+                    // Wide ZWJ sequences can measure wider than the
+                    // cell; squeeze horizontally to fit instead of
+                    // overlapping the neighbouring columns.
+                    val glyphW = textPaint.measureText(list[idx])
+                    if (glyphW > cellW * 0.94f) {
+                        textPaint.textScaleX = cellW * 0.94f / glyphW
+                    }
                     val ty = top + cellH / 2f -
                         (textPaint.descent() + textPaint.ascent()) / 2f
                     canvas.drawText(list[idx], cx, ty, textPaint)
@@ -974,6 +1011,11 @@ class KeyboardView(context: Context) : View(context) {
                 downX = event.x
                 downY = event.y
                 emojiMoved = false
+                emojiScrolling = false
+                emojiScroller.forceFinished(true)
+                emojiVelocity?.recycle()
+                emojiVelocity = VelocityTracker.obtain()
+                emojiVelocity?.addMovement(event)
                 longPressFired = false
                 emojiScrollAtDown = emojiScroll
                 emojiTabScrollAtDown = emojiTabScroll
@@ -1032,20 +1074,36 @@ class KeyboardView(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                emojiVelocity?.addMovement(event)
                 val dy = event.y - downY
-                if (downY < tabH && abs(event.x - downX) > dp(10f)) {
+                val slop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+                if (downY < tabH && abs(event.x - downX) > slop) {
                     emojiMoved = true
                     val tabCount = EmojiData.categories.size + 1
                     val maxTabScroll = maxOf(0f, dp(48f) * tabCount - width)
-                    emojiTabScroll = (emojiTabScrollAtDown - (event.x - downX))
+                    val dx = event.x - downX
+                    val adj = dx - slop * if (dx > 0) 1f else -1f
+                    emojiTabScroll = (emojiTabScrollAtDown - adj)
                         .coerceIn(0f, maxTabScroll)
                     invalidate()
-                } else if (abs(dy) > dp(10f) && downY >= tabH && downY < bottomTop) {
-                    emojiMoved = true
-                    pressedEmojiIdx = -1
-                    pressedVariantIdx = -1
-                    emojiLongPressRunnable?.let { handler.removeCallbacks(it) }
-                    emojiScroll = (emojiScrollAtDown - dy)
+                } else if (downY >= tabH && downY < bottomTop &&
+                    (emojiScrolling || abs(dy) > slop)
+                ) {
+                    if (!emojiScrolling) {
+                        emojiScrolling = true
+                        emojiMoved = true
+                        pressedEmojiIdx = -1
+                        pressedVariantIdx = -1
+                        pressedRect = null
+                        emojiLongPressRunnable?.let {
+                            handler.removeCallbacks(it)
+                        }
+                    }
+                    // Subtract the slop so content starts moving from
+                    // exactly where the finger crossed the threshold —
+                    // no 10dp jump.
+                    val adj = dy - slop * if (dy > 0) 1f else -1f
+                    emojiScroll = (emojiScrollAtDown - adj)
                         .coerceIn(0f, emojiMaxScroll())
                     invalidate()
                 }
@@ -1057,6 +1115,26 @@ class KeyboardView(context: Context) : View(context) {
                 pressedRect = null
                 pressedEmojiIdx = -1
                 pressedVariantIdx = -1
+                if (emojiScrolling) {
+                    // Fling with friction, clamped to the content —
+                    // fast swipes glide and settle instead of stopping
+                    // dead (which read as jumping in the owner video).
+                    emojiVelocity?.addMovement(event)
+                    emojiVelocity?.computeCurrentVelocity(1000)
+                    val vy = emojiVelocity?.yVelocity ?: 0f
+                    val minFling = ViewConfiguration.get(context)
+                        .scaledMinimumFlingVelocity
+                    if (abs(vy) > minFling) {
+                        emojiScroller.fling(
+                            0, emojiScroll.toInt(), 0, -vy.toInt(),
+                            0, 0, 0, emojiMaxScroll().toInt()
+                        )
+                        postInvalidateOnAnimation()
+                    }
+                }
+                emojiVelocity?.recycle()
+                emojiVelocity = null
+                emojiScrolling = false
                 invalidate()
                 if (emojiMoved) return true
                 val x = event.x
@@ -1083,6 +1161,7 @@ class KeyboardView(context: Context) : View(context) {
                             .coerceIn(0, tabCount - 1)
                         if (idx != emojiCategory) {
                             emojiCategory = idx
+                            emojiScroller.forceFinished(true)
                             emojiScroll = 0f
                             keyFeedback()
                             invalidate()
@@ -1113,6 +1192,10 @@ class KeyboardView(context: Context) : View(context) {
                 pressedRect = null
                 pressedEmojiIdx = -1
                 pressedVariantIdx = -1
+                emojiScroller.forceFinished(true)
+                emojiVelocity?.recycle()
+                emojiVelocity = null
+                emojiScrolling = false
                 invalidate()
                 return true
             }
@@ -2017,10 +2100,16 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     private fun drawBackground(canvas: Canvas) {
-        paint.shader = LinearGradient(
-            0f, 0f, 0f, height.toFloat(),
-            theme.bgTop, theme.bgBottom, Shader.TileMode.CLAMP
-        )
+        // Cached gradient: allocating one per frame cost scroll jank.
+        val key = "$height/${theme.bgTop}/${theme.bgBottom}"
+        if (bgShader == null || bgShaderKey != key) {
+            bgShader = LinearGradient(
+                0f, 0f, 0f, height.toFloat(),
+                theme.bgTop, theme.bgBottom, Shader.TileMode.CLAMP
+            )
+            bgShaderKey = key
+        }
+        paint.shader = bgShader
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
         paint.shader = null
     }
@@ -2298,6 +2387,15 @@ class KeyboardView(context: Context) : View(context) {
         drawCard(canvas, gearRect, theme.pillBg, radius)
         drawGearIcon(canvas, gearRect,
             if (panel == Panel.TOOLS) theme.accent else theme.textSecondary)
+        // Update-available dot (v0.7.5): small, never blocks typing.
+        if (UpdateChecker.updateAvailable(context)) {
+            paint.color = Color.WHITE
+            canvas.drawCircle(gearRect.right - dp(9f),
+                gearRect.top + dp(9f), dp(5f), paint)
+            paint.color = theme.accent
+            canvas.drawCircle(gearRect.right - dp(9f),
+                gearRect.top + dp(9f), dp(3.8f), paint)
+        }
 
         // Suggestion view: widest element, always visible, distinct
         // surface. Voice/tooltip messages take it briefly.
@@ -2594,7 +2692,10 @@ class KeyboardView(context: Context) : View(context) {
         textPaint.color = theme.text
         textPaint.textSize = sp(14f)
         textPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText("Settings", toolSettingsRect.left + dp(46f),
+        canvas.drawText(
+            if (UpdateChecker.updateAvailable(context))
+                "Update available" else "Settings",
+            toolSettingsRect.left + dp(46f),
             toolSettingsRect.centerY() + dp(5f), textPaint)
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.color = theme.textSecondary
@@ -2698,7 +2799,9 @@ class KeyboardView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        layoutKeys()
+        // Emoji panel needs no key layout; skipping it keeps scroll
+        // frames cheap (v0.7.5 scroll smoothness).
+        if (mode != LayoutMode.EMOJI) layoutKeys()
         drawBackground(canvas)
         if (mode == LayoutMode.EMOJI) {
             drawEmojiPanel(canvas)

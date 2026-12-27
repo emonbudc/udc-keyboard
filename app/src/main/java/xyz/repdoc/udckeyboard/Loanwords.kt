@@ -509,7 +509,6 @@ object Loanwords {
         "best" to "বেস্ট",
         "better" to "বেটার",
         "great" to "গ্রেট",
-        "nice" to "নাইস",
         "happy" to "হ্যাপি",
         "sad" to "স্যাড",
         "busy" to "বিজি",

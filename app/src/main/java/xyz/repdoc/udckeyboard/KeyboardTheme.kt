@@ -263,6 +263,15 @@ object Prefs {
     const val KEY_EXTRA_KEYS = "extra_keys_row"
     const val KEY_EXTRA_KEYS_COLLAPSED = "extra_keys_collapsed"
 
+    // v0.7.5 auto update check (owner order): GitHub Releases latest,
+    // at most once per 24h, toggle in Advanced (default on).
+    const val KEY_UPDATE_CHECK = "check_for_updates"
+    const val KEY_UPDATE_LAST_CHECK = "update_last_check_ms"
+    const val KEY_UPDATE_LATEST = "update_latest_version"
+    const val KEY_UPDATE_PAGE_URL = "update_release_page_url"
+    const val KEY_UPDATE_APK_URL = "update_apk_url"
+    const val KEY_UPDATE_PROMPTED = "update_prompted_version"
+
     fun prefs(context: android.content.Context) =
         context.getSharedPreferences(NAME, android.content.Context.MODE_PRIVATE)
 

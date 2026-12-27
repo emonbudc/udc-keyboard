@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write  # release job publishes the GitHub Release (v0.7.5 auto-update)
 
 jobs:
   build:
@@ -83,3 +83,17 @@ jobs:
           name: keyboard-release-apk
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+
+      - name: Publish GitHub Release (auto-update source)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | cut -d'"' -f2)
+          TAG="v$VERSION"
+          APK=$(ls app/build/outputs/apk/release/*arm64-v8a*.apk | head -1)
+          cp "$APK" "udc-keyboard-$TAG-release.apk"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "udc-keyboard-$TAG-release.apk" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" "udc-keyboard-$TAG-release.apk" --repo "$GITHUB_REPOSITORY" --title "UDC Keyboard $TAG" --notes "Signed release APK (arm64). The app checks this release feed once a day for updates."
+          fi

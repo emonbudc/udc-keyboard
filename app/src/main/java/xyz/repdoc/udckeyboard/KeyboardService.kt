@@ -253,6 +253,12 @@ class KeyboardService : InputMethodService(), KeyboardListener {
     override fun onWindowShown() {
         super.onWindowShown()
         captureClipboard()
+        // Auto update check (v0.7.5): at most once per 24h, silent on
+        // failure; a found update only lights the gear dot / Tools
+        // "Update available" label, never blocks typing.
+        UpdateChecker.check(this, force = false) {
+            keyboardView?.invalidate()
+        }
     }
 
     override fun onFinishInput() {

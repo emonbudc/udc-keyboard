@@ -929,6 +929,92 @@ class MainActivity : Activity() {
         ).apply { setPadding(0, dp(8), 0, 0) })
         refreshTranslate()
 
+        // Auto update check (v0.7.5, owner order): GitHub Releases
+        // latest vs installed version, max once per 24h automatically.
+        advancedToggle(
+            "Check for updates automatically (once a day)",
+            Prefs.KEY_UPDATE_CHECK, true
+        )
+        val updateStatus = subText("")
+        advancedBox.addView(updateStatus)
+        lateinit var refreshUpdate: () -> Unit
+        val updateDownloadButton = actionButton("Download update") {
+            UpdateChecker.openDownload(this)
+        }
+        refreshUpdate = {
+            val current = UpdateChecker.currentVersion(this)
+            val latest = UpdateChecker.latestKnown(this)
+            when {
+                UpdateChecker.updateAvailable(this) -> {
+                    updateStatus.text =
+                        "Update available: v$latest (you have v$current)."
+                    updateDownloadButton.visibility = View.VISIBLE
+                }
+                latest.isNotEmpty() -> {
+                    updateStatus.text =
+                        "You are up to date (v$current, latest v$latest)."
+                    updateDownloadButton.visibility = View.GONE
+                }
+                else -> {
+                    updateStatus.text = "Current version: v$current."
+                    updateDownloadButton.visibility = View.GONE
+                }
+            }
+        }
+        advancedBox.addView(actionButton("Check for updates now") {
+            updateStatus.text = "Checking for updates…"
+            UpdateChecker.check(this, force = true) { result ->
+                if (result == UpdateChecker.Result.FAILED) {
+                    updateStatus.text =
+                        "Could not check — check internet and try again. " +
+                            "Current version: v" +
+                            UpdateChecker.currentVersion(this) + "."
+                    updateDownloadButton.visibility =
+                        if (UpdateChecker.updateAvailable(this))
+                            View.VISIBLE else View.GONE
+                } else {
+                    refreshUpdate()
+                }
+            }
+        })
+        advancedBox.addView(updateDownloadButton)
+        advancedBox.addView(subText(
+            "The check asks GitHub for the latest UDC Keyboard release " +
+                "version only — no typed text or personal data is sent. " +
+                "Updates are never installed silently; tapping Download " +
+                "opens the APK in your browser and Android asks you to " +
+                "confirm the install.", 12.5f
+        ).apply { setPadding(0, dp(8), 0, 0) })
+        refreshUpdate()
+        // App-open automatic check (throttled to once per 24h inside
+        // UpdateChecker). A newly found update prompts once per
+        // version; failure stays silent.
+        UpdateChecker.check(this, force = false) { result ->
+            refreshUpdate()
+            if (result == UpdateChecker.Result.UPDATE_AVAILABLE) {
+                val latest = UpdateChecker.latestKnown(this)
+                val prefs2 = getSharedPreferences(
+                    Prefs.NAME, Context.MODE_PRIVATE
+                )
+                if (prefs2.getString(Prefs.KEY_UPDATE_PROMPTED, "") != latest) {
+                    prefs2.edit()
+                        .putString(Prefs.KEY_UPDATE_PROMPTED, latest).apply()
+                    AlertDialog.Builder(this)
+                        .setTitle("Update available")
+                        .setMessage(
+                            "UDC Keyboard v$latest is available " +
+                                "(you have v" +
+                                UpdateChecker.currentVersion(this) + ")."
+                        )
+                        .setPositiveButton("Download") { _, _ ->
+                            UpdateChecker.openDownload(this)
+                        }
+                        .setNegativeButton("Later", null)
+                        .show()
+                }
+            }
+        }
+
         advancedCard.addView(advancedBox)
         body.addView(advancedCard)
 
@@ -949,12 +1035,15 @@ class MainActivity : Activity() {
         }
         aboutCard.addView(aboutHeader)
         aboutBox.addView(subText(
-            "UDC Keyboard v0.7.0 — typing is offline. Permissions: " +
+            "UDC Keyboard v" + UpdateChecker.currentVersion(this) + " — typing is offline. Permissions: " +
                 "vibration for keypress feedback, microphone only " +
                 "while you dictate with the mic button (recognition is " +
                 "done by the phone's speech engine, which may work " +
                 "online), and internet only to download the translate " +
-                "language pack (translation then runs on the phone). " +
+                "language pack (translation then runs on the phone) " +
+                "and to check GitHub once a day for a newer app " +
+                "version (version number only, nothing personal; " +
+                "can be turned off in Advanced). " +
                 "Your typing, clipboard history and recent emoji never " +
                 "leave the phone through this app."
         ).apply { setPadding(0, dp(10), 0, dp(6)) })

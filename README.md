@@ -14,6 +14,6 @@ Compilation happens only on GitHub Actions (`.github/workflows/build.yml`) — n
 
 ## Principles
 
-- Offline-first: typing data never leaves the phone through this app, no account needed; permissions are vibration for keypress feedback, microphone only while dictating (recognition is done by the phone's speech engine, which may work online), and internet only to download the ML Kit translate language pack on user tap (translation then runs on-device; ML Kit may contact Google for model updates and sends performance metrics per its terms — see `THIRD_PARTY_NOTICES.md`).
+- Offline-first: typing data never leaves the phone through this app, no account needed; permissions are vibration for keypress feedback, microphone only while dictating (recognition is done by the phone's speech engine, which may work online), and internet only to download the ML Kit translate language pack on user tap and to check GitHub Releases once a day for a newer app version (version number only, no typed text or personal data; can be turned off in Advanced settings; updates are never installed silently) (translation then runs on-device; ML Kit may contact Google for model updates and sends performance metrics per its terms — see `THIRD_PARTY_NOTICES.md`).
 - No secrets or keystores in this repository.
 - README and app UI are always in English; Bangla appears only as typed/suggestion content and layout names.
