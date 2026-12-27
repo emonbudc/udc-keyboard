@@ -20,7 +20,7 @@ import kotlin.math.abs
 
 enum class LayoutMode { PHONETIC, JATIYO, PROBHAT, ENGLISH, SYMBOLS, SYMBOLS2, EMOJI, NUMBER_PAD }
 
-enum class KeyType { CHAR, SHIFT, BACKSPACE, SPACE, ENTER, SYMBOL_TOGGLE, SYMBOL_PAGE, EMOJI_TOGGLE, COMMA, PERIOD, GLOBE, PAD_SCRIPT }
+enum class KeyType { CHAR, SHIFT, BACKSPACE, SPACE, ENTER, SYMBOL_TOGGLE, SYMBOL_PAGE, EMOJI_TOGGLE, COMMA, PERIOD, GLOBE }
 
 /** Panels that replace the key area (phase 4). */
 enum class Panel { NONE, CLIPBOARD, QUICK_EDIT }
@@ -179,8 +179,7 @@ class KeyboardView(context: Context) : View(context) {
     // Emoji panel returns to wherever it was opened from, symbols included.
     private var emojiReturnMode: LayoutMode = LayoutMode.PHONETIC
     // Number pad (v0.6.3): ABC returns to wherever the pad was opened
-    // from; digit script follows the layout on open, the ১২৩/123 key
-    // toggles it for the rest of that pad session.
+    // from; digit script is fixed by entry (v0.6.4, no toggle key).
     private var padReturnMode: LayoutMode = LayoutMode.PHONETIC
     private var padBanglaDigits: Boolean = true
     private var pressed: PlacedKey? = null
@@ -497,7 +496,7 @@ class KeyboardView(context: Context) : View(context) {
      *   +  1 2 3  ⌫
      *   −  4 5 6  %
      *   ×  7 8 9  =
-     *   ÷  ABC ১২৩ 0 enter
+     *   ÷  ABC 0 enter
      * v0.6.4 UX polish (owner screenshot + corrections): no decimal
      * key, no space key, no layout shown (অ|En pill hidden); wide
      * 0 under 8, wide blue enter. Digit and
@@ -507,10 +506,9 @@ class KeyboardView(context: Context) : View(context) {
      * Operators display − × ÷ but insert ASCII - * / so calculator and
      * amount fields accept them; the glyphs themselves are on long-press
      * (× -> ·, ÷ -> ∶, − -> –, + -> ±). Digits insert in the active
-     * script, other script on long-press; % long-press ‰, . long-press
-     * comma (then :), = long-press ≠ ≈ ≤ ≥ ( ). ABC returns to wherever
-     * the pad was opened from; the script key label shows the other
-     * script (১২৩ while Latin digits are active).
+     * script, other script on long-press; % long-press ‰, = long-press
+     * ≠ ≈ ≤ ≥ ( ), 0 long-press comma. ABC returns to wherever the
+     * pad was opened from.
      */
     private fun numberPadRows(): List<List<Key>> {
         val banglaDigits = listOf("১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯", "০")
@@ -534,17 +532,18 @@ class KeyboardView(context: Context) : View(context) {
                 op("×", "*", "·"), digit(6), digit(7), digit(8),
                 Key("=", hint = "≠", weight = 1.15f, output = "=")
             ),
-            // Owner corrections (v0.6.4): no decimal key and no space
-            // key in the pad; wide 0 under the centre digit column
-            // (under 8, overlapping it), comma on 0 long-press, wide
-            // blue enter. No layout name shown anywhere in the pad.
+            // Owner corrections (v0.6.4): no decimal key, no space
+            // key, no layout switcher and no digit-script toggle in
+            // the pad ("দুটোই বাদ দাও") — digit script is fixed by
+            // how the pad was opened (Bangla layout -> Bangla digits,
+            // English/number field -> Latin). Wide 0 under the centre
+            // digit column (under 8), comma on 0 long-press, wide
+            // blue enter.
             listOf(
-                op("÷", "/", "∶", weight = 0.8f),
-                Key("ABC", type = KeyType.SYMBOL_TOGGLE, weight = 0.9f),
-                Key(if (padBanglaDigits) "123" else "১২৩",
-                    type = KeyType.PAD_SCRIPT, weight = 0.9f),
-                digit(9, weight = 1.8f),
-                Key("", type = KeyType.ENTER, weight = 2.3f)
+                op("÷", "/", "∶", weight = 0.85f),
+                Key("ABC", type = KeyType.SYMBOL_TOGGLE, weight = 0.95f),
+                digit(9, weight = 1.9f),
+                Key("", type = KeyType.ENTER, weight = 2.2f)
             )
         )
     }
@@ -1814,17 +1813,14 @@ class KeyboardView(context: Context) : View(context) {
                             inPad && key.type == KeyType.CHAR -> sp(30f)
                             key.type == KeyType.SYMBOL_TOGGLE ||
                                 key.type == KeyType.SYMBOL_PAGE ||
-                                key.type == KeyType.PAD_SCRIPT -> sp(16f)
                             key.type == KeyType.EMOJI_TOGGLE -> sp(21f)
                             else -> sp(20f)
                         }
                         textPaint.isFakeBoldText = inPad ||
                             key.type == KeyType.SYMBOL_TOGGLE ||
                             key.type == KeyType.SYMBOL_PAGE ||
-                            key.type == KeyType.PAD_SCRIPT
                         if (key.type == KeyType.SYMBOL_TOGGLE ||
-                            key.type == KeyType.SYMBOL_PAGE ||
-                            key.type == KeyType.PAD_SCRIPT) {
+                            key.type == KeyType.SYMBOL_PAGE) {
                             var labelSp = 16f
                             while (labelSp > 11f &&
                                 textPaint.measureText(displayLabel(label)) >
@@ -1964,10 +1960,6 @@ class KeyboardView(context: Context) : View(context) {
                     LayoutMode.SYMBOLS, LayoutMode.SYMBOLS2 -> previousMode
                     else -> LayoutMode.SYMBOLS
                 })
-            KeyType.PAD_SCRIPT -> {
-                padBanglaDigits = !padBanglaDigits
-                invalidate()
-            }
             KeyType.SYMBOL_PAGE ->
                 setMode(if (mode == LayoutMode.SYMBOLS2) LayoutMode.SYMBOLS
                     else LayoutMode.SYMBOLS2)
