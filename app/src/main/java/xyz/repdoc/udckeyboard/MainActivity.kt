@@ -470,81 +470,109 @@ class MainActivity : Activity() {
             prefs.edit().putBoolean(Prefs.KEY_NUMBER_ROW, checked).apply()
             true
         }
-        // Theme picker (v0.6.0): light default, dark navy, accent variants.
+        // Theme picker (v0.6.5): 12 themes, two per row, each cell a
+        // mini preview (theme background, key/function/enter chips,
+        // English name, check when selected). Tap applies + persists.
         keyboardCard.addView(divider())
         keyboardCard.addView(headerRow(
             IconView.Kind.PALETTE, "Theme",
-            "Keyboard colours. Light is the default."
+            "Keyboard colours. Light Lavender is the default."
         ))
-        val themeOptions = listOf(
-            KeyboardTheme.THEME_LIGHT to "Light (lavender)",
-            KeyboardTheme.THEME_DARK to "Dark navy",
-            KeyboardTheme.THEME_BLUE to "Blue accent",
-            KeyboardTheme.THEME_GREEN to "Green accent"
-        )
         val savedTheme = prefs.getString(Prefs.KEY_THEME, null)
             ?: if (prefs.getBoolean(Prefs.KEY_DARK_THEME, false)) {
                 KeyboardTheme.THEME_DARK
             } else {
                 KeyboardTheme.THEME_LIGHT
             }
-        val themeChecks = mutableListOf<TextView>()
-        val themeRows = mutableListOf<LinearLayout>()
-        themeOptions.forEach { (value, label) ->
-            val row = LinearLayout(this).apply {
+        var selectedTheme = savedTheme
+        val themeCells = mutableListOf<Pair<String, LinearLayout>>()
+        fun themeCellBg(value: String, theme: KeyboardTheme) =
+            if (value == selectedTheme) {
+                roundedBg(theme.keyboardBg, 16f, theme.enterBg)
+            } else {
+                roundedBg(theme.keyboardBg, 16f, cardBorder)
+            }
+        KeyboardTheme.ALL.chunked(2).forEach { pair ->
+            val gridRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(8), dp(12), dp(8), dp(12))
-                minimumHeight = dp(56)
-                isClickable = true
-                contentDescription = "Theme: $label"
-                if (value == savedTheme) {
-                    background = roundedBg(iconTileBg, 16f)
-                }
-            }
-            val theme = KeyboardTheme.byName(value)
-            row.addView(View(this).apply {
-                background = roundedBg(theme.enterBg, 10f)
-                layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
-            })
-            row.addView(View(this).apply {
-                background = roundedBg(theme.keyFunctionBg, 10f, cardBorder)
-                layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply {
-                    leftMargin = dp(6)
-                }
-            })
-            row.addView(TextView(this).apply {
-                text = label
-                textSize = 15.5f
-                setTextColor(navy)
-                setPadding(dp(12), 0, 0, 0)
                 layoutParams = LinearLayout.LayoutParams(
-                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
-                )
-            })
-            val check = TextView(this).apply {
-                text = if (value == savedTheme) "✓" else ""
-                textSize = 19f
-                setTextColor(accent)
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(8) }
             }
-            themeChecks.add(check)
-            themeRows.add(row)
-            row.addView(check)
-            row.setOnClickListener {
-                prefs.edit().putString(Prefs.KEY_THEME, value).apply()
-                themeChecks.forEach { it.text = "" }
-                themeRows.forEach { it.background = null }
-                row.background = roundedBg(iconTileBg, 16f)
-                check.text = "✓"
-                Toast.makeText(
-                    this, "Theme saved — reopen the keyboard to see it.",
-                    Toast.LENGTH_SHORT
-                ).show()
+            pair.forEachIndexed { index, (value, label, theme) ->
+                val cell = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(10), dp(10), dp(10), dp(10))
+                    minimumHeight = dp(76)
+                    isClickable = true
+                    contentDescription = "Theme: $label"
+                    background = themeCellBg(value, theme)
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                    ).apply { if (index == 1) leftMargin = dp(8) }
+                }
+                // Mini key row: letter key, function key, enter key.
+                val chips = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                }
+                listOf(theme.keyBg, theme.keyFunctionBg, theme.enterBg)
+                    .forEachIndexed { chipIndex, chipColor ->
+                        chips.addView(View(this).apply {
+                            background = roundedBg(chipColor, 7f, cardBorder)
+                            layoutParams = LinearLayout.LayoutParams(
+                                0, dp(22), if (chipIndex == 2) 1.4f else 1f
+                            ).apply { if (chipIndex > 0) leftMargin = dp(4) }
+                        })
+                    }
+                cell.addView(chips)
+                val nameRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(8) }
+                }
+                nameRow.addView(TextView(this).apply {
+                    text = label
+                    textSize = 13.5f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(theme.text)
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                    )
+                })
+                val check = TextView(this).apply {
+                    text = if (value == selectedTheme) "✓" else ""
+                    textSize = 17f
+                    setTextColor(theme.enterBg)
+                    typeface = Typeface.DEFAULT_BOLD
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
+                }
+                nameRow.addView(check)
+                cell.addView(nameRow)
+                themeCells.add(value to cell)
+                cell.setOnClickListener {
+                    selectedTheme = value
+                    prefs.edit().putString(Prefs.KEY_THEME, value).apply()
+                    themeCells.forEach { (cellValue, cellView) ->
+                        val cellTheme = KeyboardTheme.byName(cellValue)
+                        cellView.background = themeCellBg(cellValue, cellTheme)
+                        val cellCheck = (cellView.getChildAt(1)
+                            as LinearLayout).getChildAt(1) as TextView
+                        cellCheck.text =
+                            if (cellValue == selectedTheme) "✓" else ""
+                    }
+                    Toast.makeText(
+                        this, "Theme saved — reopen the keyboard to see it.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                gridRow.addView(cell)
             }
-            keyboardCard.addView(row)
+            keyboardCard.addView(gridRow)
         }
 
         // Keyboard height (v0.6.0): 85-120 percent of the default.

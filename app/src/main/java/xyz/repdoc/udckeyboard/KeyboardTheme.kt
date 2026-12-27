@@ -70,17 +70,155 @@ data class KeyboardTheme(
             enterBg = Color.parseColor("#0E7A3E")
         )
 
+        // v0.6.5: eight more themes (owner approved all eight from a
+        // preview). Base colours are the preview's; accent/enter are
+        // darkened minimally where white-on-enter was below 4.5:1
+        // (Sunset, Mint, Ocean, Neon) and dark themes use a lighter
+        // accent for icons/text on dark keys, enter stays deep.
+        val SUNSET = KeyboardTheme(
+            keyboardBg = Color.parseColor("#FDE8D7"),
+            bgTop = Color.parseColor("#FEEEDD"),
+            bgBottom = Color.parseColor("#FBDCC0"),
+            keyBg = Color.parseColor("#FFF7EE"),
+            keyFunctionBg = Color.parseColor("#F8CFA8"),
+            keyPressedBg = Color.parseColor("#F5BE8E"),
+            text = Color.parseColor("#5A2E12"),
+            textSecondary = Color.parseColor("#8A5A33"),
+            suggestionBg = Color.parseColor("#FFF7EE"),
+            pillBg = Color.parseColor("#FFF1E2"),
+            accent = Color.parseColor("#A84302"),
+            enterBg = Color.parseColor("#C24E02")
+        )
+        val ROSE = KeyboardTheme(
+            keyboardBg = Color.parseColor("#FDE3EC"),
+            bgTop = Color.parseColor("#FEEAF1"),
+            bgBottom = Color.parseColor("#FBD3E1"),
+            keyBg = Color.parseColor("#FFF5F8"),
+            keyFunctionBg = Color.parseColor("#F6BDD3"),
+            keyPressedBg = Color.parseColor("#F2A3C2"),
+            text = Color.parseColor("#5C1230"),
+            textSecondary = Color.parseColor("#8F4A63"),
+            suggestionBg = Color.parseColor("#FFF5F8"),
+            pillBg = Color.parseColor("#FEEDF3"),
+            accent = Color.parseColor("#C2255C"),
+            enterBg = Color.parseColor("#D6336C")
+        )
+        val MINT = KeyboardTheme(
+            keyboardBg = Color.parseColor("#D9F5EE"),
+            bgTop = Color.parseColor("#E4F9F3"),
+            bgBottom = Color.parseColor("#C6EFE3"),
+            keyBg = Color.parseColor("#F2FFFB"),
+            keyFunctionBg = Color.parseColor("#A9E6D8"),
+            keyPressedBg = Color.parseColor("#8FDCC8"),
+            text = Color.parseColor("#0B3D33"),
+            textSecondary = Color.parseColor("#35705F"),
+            suggestionBg = Color.parseColor("#F2FFFB"),
+            pillBg = Color.parseColor("#E9FAF4"),
+            accent = Color.parseColor("#087355"),
+            enterBg = Color.parseColor("#0B8563")
+        )
+        val SAND = KeyboardTheme(
+            keyboardBg = Color.parseColor("#F1E8D8"),
+            bgTop = Color.parseColor("#F6EFE0"),
+            bgBottom = Color.parseColor("#E9DCC2"),
+            keyBg = Color.parseColor("#FCF8EF"),
+            keyFunctionBg = Color.parseColor("#E0D0B2"),
+            keyPressedBg = Color.parseColor("#D3BE95"),
+            text = Color.parseColor("#4A3820"),
+            textSecondary = Color.parseColor("#7A6547"),
+            suggestionBg = Color.parseColor("#FCF8EF"),
+            pillBg = Color.parseColor("#F7F0E0"),
+            accent = Color.parseColor("#8A5F28"),
+            enterBg = Color.parseColor("#9A6B2F")
+        )
+        val AMOLED = KeyboardTheme(
+            keyboardBg = Color.parseColor("#000000"),
+            bgTop = Color.parseColor("#050505"),
+            bgBottom = Color.parseColor("#000000"),
+            keyBg = Color.parseColor("#1A1A1A"),
+            keyFunctionBg = Color.parseColor("#262626"),
+            keyPressedBg = Color.parseColor("#333333"),
+            text = Color.parseColor("#FFFFFF"),
+            textSecondary = Color.parseColor("#A9B7CC"),
+            suggestionBg = Color.parseColor("#1A1A1A"),
+            pillBg = Color.parseColor("#141414"),
+            accent = Color.parseColor("#6FA8FF"),
+            enterBg = Color.parseColor("#0B63E5")
+        )
+        val MIDNIGHT_PURPLE = KeyboardTheme(
+            keyboardBg = Color.parseColor("#17102B"),
+            bgTop = Color.parseColor("#1E1538"),
+            bgBottom = Color.parseColor("#17102B"),
+            keyBg = Color.parseColor("#2E2450"),
+            keyFunctionBg = Color.parseColor("#241B42"),
+            keyPressedBg = Color.parseColor("#40336B"),
+            text = Color.parseColor("#FFFFFF"),
+            textSecondary = Color.parseColor("#C4B5E8"),
+            suggestionBg = Color.parseColor("#241B42"),
+            pillBg = Color.parseColor("#241B42"),
+            accent = Color.parseColor("#B197FC"),
+            enterBg = Color.parseColor("#7C3AED")
+        )
+        val OCEAN_DARK = KeyboardTheme(
+            keyboardBg = Color.parseColor("#062A33"),
+            bgTop = Color.parseColor("#08333E"),
+            bgBottom = Color.parseColor("#062A33"),
+            keyBg = Color.parseColor("#11424F"),
+            keyFunctionBg = Color.parseColor("#0B3540"),
+            keyPressedBg = Color.parseColor("#17586A"),
+            text = Color.parseColor("#FFFFFF"),
+            textSecondary = Color.parseColor("#A8D8E8"),
+            suggestionBg = Color.parseColor("#0B3540"),
+            pillBg = Color.parseColor("#0B3540"),
+            accent = Color.parseColor("#06A6C9"),
+            enterBg = Color.parseColor("#0780A0")
+        )
+        val NEON_DARK = KeyboardTheme(
+            keyboardBg = Color.parseColor("#0A0F0A"),
+            bgTop = Color.parseColor("#0E150E"),
+            bgBottom = Color.parseColor("#0A0F0A"),
+            keyBg = Color.parseColor("#162016"),
+            keyFunctionBg = Color.parseColor("#1E2E1E"),
+            keyPressedBg = Color.parseColor("#2A422A"),
+            text = Color.parseColor("#D8FFD8"),
+            textSecondary = Color.parseColor("#9AD89A"),
+            suggestionBg = Color.parseColor("#1E2E1E"),
+            pillBg = Color.parseColor("#142014"),
+            accent = Color.parseColor("#22C55E"),
+            enterBg = Color.parseColor("#15803D")
+        )
+
         const val THEME_LIGHT = "light"
         const val THEME_DARK = "dark_navy"
         const val THEME_BLUE = "blue_accent"
         const val THEME_GREEN = "green_accent"
+        const val THEME_SUNSET = "sunset"
+        const val THEME_ROSE = "rose"
+        const val THEME_MINT = "mint"
+        const val THEME_SAND = "sand"
+        const val THEME_AMOLED = "amoled_black"
+        const val THEME_MIDNIGHT = "midnight_purple"
+        const val THEME_OCEAN = "ocean_dark"
+        const val THEME_NEON = "neon_dark"
 
-        fun byName(name: String?): KeyboardTheme = when (name) {
-            THEME_DARK -> DARK_NAVY
-            THEME_BLUE -> BLUE_ACCENT
-            THEME_GREEN -> GREEN_ACCENT
-            else -> LIGHT
-        }
+        /** Picker order: id, English name, theme. */
+        val ALL: List<Triple<String, String, KeyboardTheme>> = listOf(
+            Triple(THEME_LIGHT, "Light Lavender", LIGHT),
+            Triple(THEME_DARK, "Dark Navy", DARK_NAVY),
+            Triple(THEME_BLUE, "Blue Accent", BLUE_ACCENT),
+            Triple(THEME_GREEN, "Green Accent", GREEN_ACCENT),
+            Triple(THEME_SUNSET, "Sunset", SUNSET),
+            Triple(THEME_ROSE, "Rose", ROSE),
+            Triple(THEME_MINT, "Mint", MINT),
+            Triple(THEME_SAND, "Sand", SAND),
+            Triple(THEME_AMOLED, "AMOLED Black", AMOLED),
+            Triple(THEME_MIDNIGHT, "Midnight Purple", MIDNIGHT_PURPLE),
+            Triple(THEME_OCEAN, "Ocean Dark", OCEAN_DARK),
+            Triple(THEME_NEON, "Neon Dark", NEON_DARK)
+        )
+
+        fun byName(name: String?): KeyboardTheme =
+            ALL.firstOrNull { it.first == name }?.third ?: LIGHT
     }
 }
 
