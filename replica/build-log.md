@@ -323,3 +323,4 @@ Owner 04:04 Dhaka tapped "শক্তিশালী সংঘাতগুল�
 
 - Removed loanword mappings make, hate, rate, tell, come, man, data, see, date, june (roman also common Bangla: মাকে/হাতে/রাতে/তেল/কমে/মান/দাতা/সে/দাঁতে/জুনে). Kept established same-spelling loanwords car/book/bill/bus and the whole medium list.
 - versionCode 24, versionName 0.7.8. Device test pending — make→মাকে, data→দাতা, app→অ্যাপ, bus→বাস.
+- Actions run 52178407042 success (commit 3a6a8f1). arm64 release APK 17803890 bytes, sha256 da2294b6846587472d4c1175ff9550ca876455563c17fc63807b11d2ecdea6ab. Certificate DN: `CN=Md Abdullah Al Emon, O=Repdoc, L=Bogura, ST=Rajshahi, C=BD`. GitHub Release v0.7.8 published, asset যাচাই। `replica/screens/` repo-তে ০ ফাইল, secret নেই।
