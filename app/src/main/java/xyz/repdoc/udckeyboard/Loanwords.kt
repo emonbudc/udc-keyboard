@@ -534,7 +534,6 @@ object Loanwords {
         "wait" to "ওয়েট",
         "come" to "কাম",
         "go" to "গো",
-        "take" to "টেক",
         "give" to "গিভ",
         "get" to "গেট",
         "make" to "মেক",
