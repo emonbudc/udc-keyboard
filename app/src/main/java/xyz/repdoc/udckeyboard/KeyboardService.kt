@@ -100,7 +100,13 @@ class KeyboardService : InputMethodService(), KeyboardListener {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        composing.clear()
+        if (composing.isNotEmpty()) {
+            // Drop the editor's composing span too; clearing only our
+            // buffer would leave a stale region the next
+            // setComposingText jumps back to (cursor bug, v0.6.6).
+            currentInputConnection?.finishComposingText()
+            composing.clear()
+        }
         lastWord = ""
         sensitiveField = isPasswordField(info)
         keyboardView?.let {
@@ -113,8 +119,6 @@ class KeyboardService : InputMethodService(), KeyboardListener {
             it.voiceText = ""
             it.refreshFromSettings()
             val enabled = Prefs.enabledLayouts(this)
-            it.banglaEnabled = enabled.any { m -> m != LayoutMode.ENGLISH }
-            it.englishEnabled = LayoutMode.ENGLISH in enabled
             it.enterActionLabel = enterActionLabel(info)
             val inputClass = (info?.inputType ?: 0) and InputType.TYPE_MASK_CLASS
             when {
@@ -159,6 +163,37 @@ class KeyboardService : InputMethodService(), KeyboardListener {
             candidatesStart, candidatesEnd
         )
         keyboardView?.hasSelection = newSelEnd > newSelStart
+        // Cursor-jump fix (owner v0.6.6): while a phonetic word is
+        // composing, the editor holds a composing region at the old
+        // cursor spot. If the user taps elsewhere in the text, our
+        // buffer still held the word, so the next keypress called
+        // setComposingText and the cursor snapped back to the old
+        // region. Detect an external cursor move (selection no longer
+        // exactly at the composing region's end) and abandon the
+        // composing word in place: finish the span, clear the buffer,
+        // never setSelection — the cursor stays where the user put it
+        // and the next letter starts composing there.
+        if (composing.isNotEmpty()) {
+            val atComposingEnd = candidatesStart >= 0 &&
+                newSelStart == candidatesEnd && newSelEnd == candidatesEnd
+            val externalMove = when {
+                candidatesStart >= 0 -> !atComposingEnd
+                // Editor does not report the composing region: a range
+                // selection, a move before the old cursor, or a jump
+                // further than our own composing text could move it
+                // can only be the user.
+                newSelEnd > newSelStart -> true
+                newSelEnd < oldSelStart -> true
+                newSelStart > oldSelEnd + candidate().length -> true
+                else -> false
+            }
+            if (externalMove) {
+                composing.clear()
+                lastWord = ""
+                keyboardView?.candidates = emptyList()
+                currentInputConnection?.finishComposingText()
+            }
+        }
     }
 
     override fun onWindowShown() {
@@ -467,38 +502,25 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         view.candidates = emptyList()
     }
 
-    override fun onLayoutPick(bangla: Boolean) {
-        commitComposing()
-        lastWord = ""
+    override fun onLayoutPick(mode: LayoutMode) {
+        // Gear-panel layout row (v0.6.6, replaces the অ|En pill).
         val view = keyboardView ?: return
         val enabled = Prefs.enabledLayouts(this)
-        val target = if (bangla) {
-            val saved = Prefs.prefs(this)
-                .getString(Prefs.KEY_LAST_BANGLA_LAYOUT, null)
-            val last = LayoutMode.values().firstOrNull { it.name == saved }
-            when {
-                last != null && last in enabled -> last
-                else -> enabled.firstOrNull { it != LayoutMode.ENGLISH }
-            }
-        } else {
-            enabled.firstOrNull { it == LayoutMode.ENGLISH }
-        }
-        if (target == null) {
+        if (mode !in enabled) {
             Toast.makeText(
                 this,
-                if (bangla) "Enable a Bangla layout in settings first."
-                else "English layout is turned off in settings.",
+                "That layout is turned off in settings.",
                 Toast.LENGTH_SHORT
             ).show()
             return
         }
-        view.banglaEnabled = enabled.any { it != LayoutMode.ENGLISH }
-        view.englishEnabled = LayoutMode.ENGLISH in enabled
-        view.setMode(target)
+        commitComposing()
+        lastWord = ""
+        view.setMode(mode)
         view.candidates = emptyList()
-        if (target != LayoutMode.ENGLISH) {
+        if (mode != LayoutMode.ENGLISH) {
             Prefs.prefs(this).edit()
-                .putString(Prefs.KEY_LAST_BANGLA_LAYOUT, target.name).apply()
+                .putString(Prefs.KEY_LAST_BANGLA_LAYOUT, mode.name).apply()
         }
     }
 

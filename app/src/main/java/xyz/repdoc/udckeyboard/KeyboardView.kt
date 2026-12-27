@@ -58,8 +58,8 @@ interface KeyboardListener {
     fun onClipboardPin(item: ClipboardItem)
     fun onClipboardClear()
     fun onEditAction(action: EditAction)
-    /** Top pill: true = Bangla (last used Bangla layout), false = English. */
-    fun onLayoutPick(bangla: Boolean)
+    /** Gear-panel layout row: switch to this layout (if enabled). */
+    fun onLayoutPick(mode: LayoutMode)
     fun onVoice()
     /** Open the dedicated number pad (service commits composing first). */
     fun onOpenNumberPad()
@@ -69,9 +69,10 @@ interface KeyboardListener {
  * Custom-drawn keyboard surface. v0.6.0 redesign (owner mockup, own
  * drawing): lavender gradient background, white keys with large corner
  * radius and soft shadow, light blue-grey function keys, blue enter.
- * Top strip is three pills: left "অ | En" layout switch, centre
- * suggestion candidates (or clipboard / quick-edit / settings icons
- * when idle), right emoji + mic. Bottom row: 123 / globe / comma /
+ * Top strip (v0.6.6): gear button (every tool + layout row inside),
+ * widest always-visible suggestion view, right emoji + mic. Layout
+ * switching is spacebar swipe / globe / gear-panel layout row — no
+ * অ|En pill (owner: swipe already does it). Bottom row: 123 / globe / comma /
  * spacebar (keyboard icon + layout name) / period-dari / blue enter.
  * No Bangla sub-labels under the Latin keys (owner correction); corner
  * hints for long-press numbers/symbols stay small as before, and
@@ -168,7 +169,6 @@ class KeyboardView(context: Context) : View(context) {
     private var editIconRect = RectF()
     private var gearRect = RectF()
     // v0.6.0 top pills
-    private var leftPillRect = RectF()
     private var centrePillRect = RectF()
     private var rightPillRect = RectF()
     private var suggestionRect = RectF()
@@ -180,8 +180,7 @@ class KeyboardView(context: Context) : View(context) {
     private var toolHeightMinusRect = RectF()
     private var toolHeightPlusRect = RectF()
     private var toolSettingsRect = RectF()
-    private var banglaPickRect = RectF()
-    private var enPickRect = RectF()
+    private var toolLayoutRects: List<Pair<LayoutMode, RectF>> = emptyList()
     private var emojiPickRect = RectF()
     private var micRect = RectF()
 
@@ -189,11 +188,6 @@ class KeyboardView(context: Context) : View(context) {
     var voiceListening: Boolean = false
         set(value) { field = value; invalidate() }
     var voiceText: String = ""
-        set(value) { field = value; invalidate() }
-    /** UX audit: which pill sides are usable (disabled side is dimmed). */
-    var banglaEnabled: Boolean = true
-        set(value) { field = value; invalidate() }
-    var englishEnabled: Boolean = true
         set(value) { field = value; invalidate() }
     /** Editor action label (Search/Send/...) shown on the enter key. */
     var enterActionLabel: String = ""
@@ -927,8 +921,8 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     private fun stripHeight(): Float =
-        // v0.6.5 main view: one strip row — অ|En, gear (all tools
-        // inside), widest suggestion view, emoji, mic (owner order).
+        // v0.6.6 strip: gear (all tools + layouts inside), widest
+        // suggestion view, emoji, mic. No অ|En pill (owner order).
         dp(if (resources.configuration.orientation ==
             android.content.res.Configuration.ORIENTATION_LANDSCAPE) 50f else 58f)
 
@@ -965,45 +959,31 @@ class KeyboardView(context: Context) : View(context) {
             else -> rows().size
         }
         val height = if (panel == Panel.TOOLS) {
-            (stripH + dp(316f)).toInt()
+            (stripH + dp(392f)).toInt()
         } else {
-            (stripH + rowCount * (keyH + dp(5f)) + dp(8f)).toInt()
+            (stripH + rowCount * keyH + (rowCount - 1) * dp(3f) + dp(7f)).toInt()
         }
         setMeasuredDimension(width, height)
     }
 
     private fun layoutKeys() {
         val keyH = keyHeight()
-        // Pad keys are large; slightly tighter gaps than the letter
-        // keyboard so the grid does not look sparse (v0.6.4).
-        val gap = dp(5f)
-        val sidePad = dp(8f)
+        // v0.6.6 owner order: key gaps 5dp -> 3dp, side pad 8 -> 5dp,
+        // so keys are wider/taller with less dead space between them.
+        val gap = dp(3f)
+        val sidePad = dp(5f)
         val stripH = stripHeight()
         stripRect = RectF(0f, 0f, width.toFloat(), stripH)
-        // Strip (owner v0.6.5): [অ|En] [gear] [suggestion — widest]
-        // [emoji] [mic]. All toolbar tools live inside the gear panel.
+        // Strip (owner v0.6.6): [gear] [suggestion — widest] [emoji]
+        // [mic]. No অ|En pill: spacebar swipe / globe switch layouts,
+        // and the gear panel carries a layout row too.
         val pillTop = dp(5f)
         val pillBottom = stripH - dp(5f)
-        val leftW = minOf(dp(88f), width * 0.26f)
         val rightW = minOf(dp(88f), width * 0.26f)
         val gearW = dp(46f)
         rightPillRect = RectF(width - sidePad - rightW, pillTop,
             width - sidePad, pillBottom)
-        if (mode == LayoutMode.NUMBER_PAD) {
-            // No layout shown in the pad (owner v0.6.4): gear first.
-            leftPillRect = RectF()
-            banglaPickRect = RectF()
-            enPickRect = RectF()
-            gearRect = RectF(sidePad, pillTop, sidePad + gearW, pillBottom)
-        } else {
-            leftPillRect = RectF(sidePad, pillTop, sidePad + leftW, pillBottom)
-            gearRect = RectF(leftPillRect.right + dp(6f), pillTop,
-                leftPillRect.right + dp(6f) + gearW, pillBottom)
-            banglaPickRect = RectF(leftPillRect.left, pillTop,
-                leftPillRect.centerX(), pillBottom)
-            enPickRect = RectF(leftPillRect.centerX(), pillTop,
-                leftPillRect.right, pillBottom)
-        }
+        gearRect = RectF(sidePad, pillTop, sidePad + gearW, pillBottom)
         centrePillRect = RectF(gearRect.right + dp(6f), pillTop,
             rightPillRect.left - dp(6f), pillBottom)
         suggestionRect = centrePillRect
@@ -1052,9 +1032,9 @@ class KeyboardView(context: Context) : View(context) {
                 padReturnMode != LayoutMode.SYMBOLS2
             val replacedRows = rowsFor(padReturnMode).size +
                 if (numberRowOn && returnIsLetter) 1 else 0
-            // Replaced layout used the 6dp letter gap; the pad's own
-            // 5dp gap goes into its row height so total height matches.
-            val totalH = replacedRows * keyH + (replacedRows - 1) * dp(5f)
+            // Replaced layout's 3dp gap (v0.6.6) goes into the pad row
+            // height so total height matches.
+            val totalH = replacedRows * keyH + (replacedRows - 1) * dp(3f)
             (totalH - (padRows.size - 1) * gap) / padRows.size
         } else keyH
         for (row in padRows) {
@@ -1124,7 +1104,18 @@ class KeyboardView(context: Context) : View(context) {
             pad + toolCellW * 2f + gap, toolTop + toolCellH)
         toolEditRect = RectF(pad + (toolCellW + gap) * 2f, toolTop,
             width - pad, toolTop + toolCellH)
-        val themeLabelTop = toolTop + toolCellH + dp(10f)
+        // Layout row (v0.6.6, replaces the অ|En pill): four chips.
+        val layoutLabelTop = toolTop + toolCellH + dp(10f)
+        val layoutTop = layoutLabelTop + dp(22f)
+        val layoutModes = listOf(LayoutMode.PHONETIC, LayoutMode.JATIYO,
+            LayoutMode.PROBHAT, LayoutMode.ENGLISH)
+        val layoutCellW = (width - pad * 2f - gap * 3f) / 4f
+        toolLayoutRects = layoutModes.mapIndexed { i, m ->
+            m to RectF(pad + i * (layoutCellW + gap), layoutTop,
+                pad + i * (layoutCellW + gap) + layoutCellW,
+                layoutTop + dp(44f))
+        }
+        val themeLabelTop = layoutTop + dp(44f) + dp(10f)
         val themeTop = themeLabelTop + dp(22f)
         val themeCols = 6
         val themeCellW = (width - pad * 2f - gap * (themeCols - 1)) / themeCols
@@ -1594,42 +1585,8 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun drawStrip(canvas: Canvas) {
         val radius = (centrePillRect.height() / 2f)
-        // Left pill: অ | En (hidden in the number pad, owner v0.6.4).
         var ty = 0f
-        if (mode != LayoutMode.NUMBER_PAD) {
-            // Left pill: অ | En, active side highlighted.
-            drawCard(canvas, leftPillRect, theme.pillBg, radius)
-            val banglaActive = baseMode() != LayoutMode.ENGLISH
-            val activeRect = if (banglaActive) banglaPickRect else enPickRect
-            // UX audit: active side is a filled enter-colour pill with white
-            // text (accent text on the old translucent highlight was only
-            // 3.2-3.7:1 in every theme; white on enterBg is 5.3:1+).
-            paint.color = theme.enterBg
-            canvas.drawRoundRect(
-                RectF(activeRect.left + dp(3f), activeRect.top + dp(3f),
-                    activeRect.right - dp(3f), activeRect.bottom - dp(3f)),
-                radius - dp(3f), radius - dp(3f), paint
-            )
-            textPaint.textSize = sp(17f)
-            textPaint.isFakeBoldText = true
-            ty = banglaPickRect.centerY() -
-                (textPaint.descent() + textPaint.ascent()) / 2f
-            // A layout turned off in settings is dimmed, not just unselected.
-            textPaint.alpha = if (banglaEnabled || banglaActive) 255 else 90
-            textPaint.color = if (banglaActive) Color.WHITE else theme.textSecondary
-            canvas.drawText("অ", banglaPickRect.centerX(), ty, textPaint)
-            textPaint.alpha = if (englishEnabled || !banglaActive) 255 else 90
-            textPaint.color = if (!banglaActive) Color.WHITE else theme.textSecondary
-            canvas.drawText("En", enPickRect.centerX(), ty, textPaint)
-            textPaint.alpha = 255
-            textPaint.isFakeBoldText = false
-            paint.color = theme.keyFunctionBg
-            canvas.drawRect(leftPillRect.centerX() - dp(0.5f),
-                leftPillRect.top + dp(9f), leftPillRect.centerX() + dp(0.5f),
-                leftPillRect.bottom - dp(9f), paint)
-        }
-
-        // Gear pill beside অ|En: every toolbar tool lives inside it.
+        // Gear pill first (v0.6.6, no অ|En pill): tools + layouts inside.
         drawCard(canvas, gearRect, theme.pillBg, radius)
         drawGearIcon(canvas, gearRect,
             if (panel == Panel.TOOLS) theme.accent else theme.textSecondary)
@@ -1763,8 +1720,49 @@ class KeyboardView(context: Context) : View(context) {
         toolCard(toolEditRect, "Quick edit", false) { r, c ->
             drawPencilIcon(canvas, r, c)
         }
+        // Layouts row (v0.6.6): replaces the removed অ|En pill.
+        // Spacebar swipe / globe still switch; this is the visible way.
+        val layoutLabelY = toolPadRect.bottom + dp(24f)
+        textPaint.color = theme.text
+        textPaint.textSize = sp(14f)
+        textPaint.isFakeBoldText = true
+        textPaint.textAlign = Paint.Align.LEFT
+        canvas.drawText("Layouts", dp(10f), layoutLabelY, textPaint)
+        textPaint.isFakeBoldText = false
+        textPaint.textAlign = Paint.Align.CENTER
+        val enabledLayouts = Prefs.enabledLayouts(context)
+        toolLayoutRects.forEach { (m, rect) ->
+            val active = baseMode() == m
+            val enabled = m in enabledLayouts
+            drawCard(canvas, rect,
+                if (active) theme.enterBg else theme.keyBg, dp(12f))
+            textPaint.alpha = if (enabled || active) 255 else 90
+            textPaint.color = if (active) Color.WHITE else theme.text
+            textPaint.textSize = sp(16f)
+            textPaint.isFakeBoldText = true
+            val glyph = when (m) {
+                LayoutMode.PHONETIC -> "অ"
+                LayoutMode.JATIYO -> "ন"
+                LayoutMode.PROBHAT -> "প"
+                else -> "En"
+            }
+            canvas.drawText(glyph, rect.centerX(), rect.top + dp(22f),
+                textPaint)
+            textPaint.isFakeBoldText = false
+            textPaint.textSize = sp(10.5f)
+            textPaint.color =
+                if (active) Color.WHITE else theme.textSecondary
+            canvas.drawText(when (m) {
+                LayoutMode.PHONETIC -> "Avro"
+                LayoutMode.JATIYO -> "Jatiyo"
+                LayoutMode.PROBHAT -> "Probhat"
+                else -> "English"
+            }, rect.centerX(), rect.bottom - dp(7f), textPaint)
+            textPaint.alpha = 255
+        }
         // Themes: 12 mini previews, tap applies immediately.
-        val themeLabelY = toolPadRect.bottom + dp(24f)
+        val themeLabelY = (toolLayoutRects.firstOrNull()?.second?.bottom
+            ?: toolPadRect.bottom) + dp(24f)
         textPaint.color = theme.text
         textPaint.textSize = sp(14f)
         textPaint.isFakeBoldText = true
@@ -2258,8 +2256,6 @@ class KeyboardView(context: Context) : View(context) {
 
     /** Strip target at a point: its rect and a long-press tooltip label. */
     private fun stripTarget(x: Float, y: Float): Pair<RectF, String>? = when {
-        banglaPickRect.contains(x, y) -> banglaPickRect to "Bangla layout"
-        enPickRect.contains(x, y) -> enPickRect to "English layout"
         emojiPickRect.contains(x, y) -> emojiPickRect to "Emoji"
         micRect.contains(x, y) -> micRect to "Voice typing"
         candidateRects.any { it.second.contains(x, y) } ->
@@ -2271,8 +2267,6 @@ class KeyboardView(context: Context) : View(context) {
     private fun stripTap(x: Float, y: Float) {
         val l = listener ?: return
         when {
-            banglaPickRect.contains(x, y) -> l.onLayoutPick(true)
-            enPickRect.contains(x, y) -> l.onLayoutPick(false)
             emojiPickRect.contains(x, y) -> toggleEmojiPanel()
             micRect.contains(x, y) -> l.onVoice()
             candidateRects.any { it.second.contains(x, y) } ->
@@ -2307,6 +2301,12 @@ class KeyboardView(context: Context) : View(context) {
             }
             panel == Panel.TOOLS && toolEditRect.contains(x, y) ->
                 showPanel(Panel.QUICK_EDIT)
+            panel == Panel.TOOLS &&
+                toolLayoutRects.any { it.second.contains(x, y) } -> {
+                val m = toolLayoutRects.first { it.second.contains(x, y) }.first
+                closePanel()
+                l.onLayoutPick(m)
+            }
             panel == Panel.TOOLS &&
                 toolThemeRects.any { it.second.contains(x, y) } -> {
                 val id = toolThemeRects.first { it.second.contains(x, y) }.first
