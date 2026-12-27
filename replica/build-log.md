@@ -188,3 +188,4 @@ Owner অন্য keyboard-এর number pad-এর video দেখে: "alada 
 - Field ধরন: **pure number field সরাসরি pad-এ খোলে, Latin অঙ্ক প্রথমে** (amount/calculator field বাংলা অঙ্ক নাও নিতে পারে; ১২৩ key দিয়ে বদলানো যায়)। Phone/date field আগের মতো symbol layer-এ (+ * # লাগে)। Password field-এ pad চলবে (শুধু অঙ্ক, English base বলে Latin script)।
 - versionCode 12, versionName 0.6.3।
 - Device test: owner-এর ফোনে বাকি।
+- Actions run 52102772429 — success (commit 9f18d31)। APK 1301827 bytes, sha256 4d0cb97454434d4d3dc52391afa99c4bb264f13ab0fe2bd5c4daf272d28b35c1।
