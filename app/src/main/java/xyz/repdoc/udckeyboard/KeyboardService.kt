@@ -414,7 +414,9 @@ class KeyboardService : InputMethodService(), KeyboardListener {
             when {
                 // Joiners/modifiers attach to the previous codepoint.
                 cp == 0x200D || cp == 0xFE0F || cp == 0x20E3 ||
-                    cp in 0x1F3FB..0x1F3FF -> continue
+                    cp in 0x1F3FB..0x1F3FF ||
+                    // Tag characters (England/Scotland/Wales flags).
+                    cp in 0xE0020..0xE007F -> continue
                 // Regional indicator: a flag is a pair.
                 cp in 0x1F1E6..0x1F1FF -> {
                     if (end > 0) {
