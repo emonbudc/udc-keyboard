@@ -804,6 +804,12 @@ class MainActivity : Activity() {
             "Show typed word as the first suggestion in phonetic mode",
             Prefs.KEY_SHOW_TYPED, false
         )
+        // Extra keys rows below the suggestion bar (owner v0.7.1,
+        // Termux-style ESC/CTRL/ALT/arrows...), default on.
+        advancedToggle(
+            "Extra keys row (ESC, CTRL, ALT, arrows below the suggestion bar)",
+            Prefs.KEY_EXTRA_KEYS, true
+        )
 
         // Voice typing (v0.6.0): mic in the keyboard's top pill uses
         // this engine. Store the component (package/class), display the

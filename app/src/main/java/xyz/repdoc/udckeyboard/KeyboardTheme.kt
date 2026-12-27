@@ -257,6 +257,12 @@ object Prefs {
     // v0.7.0 real-time translate: last direction (true = Bangla -> English)
     const val KEY_TRANSLATE_BN_TO_EN = "translate_bangla_to_english"
 
+    // v0.7.1 Termux-style extra keys row (owner order): shown by
+    // default below the suggestion bar; the expand key collapses it
+    // to a slim handle, and Advanced settings can hide it entirely.
+    const val KEY_EXTRA_KEYS = "extra_keys_row"
+    const val KEY_EXTRA_KEYS_COLLAPSED = "extra_keys_collapsed"
+
     fun prefs(context: android.content.Context) =
         context.getSharedPreferences(NAME, android.content.Context.MODE_PRIVATE)
 
@@ -293,7 +299,7 @@ object Prefs {
 
     /**
      * Enabled layouts in swipe-cycle order: Avro -> Jatiyo -> Probhat ->
-     * English. Only enabled layouts cycle (space swipe / globe).
+     * English. Only enabled layouts cycle (space swipe / gear panel).
      */
     fun enabledLayouts(context: android.content.Context): List<LayoutMode> {
         migrateLayoutDefaults(context)

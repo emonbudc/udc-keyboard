@@ -11,8 +11,8 @@ android {
         applicationId = "xyz.repdoc.udckeyboard"
         minSdk = 24
         targetSdk = 34
-        versionCode = 16
-        versionName = "0.7.0"
+        versionCode = 17
+        versionName = "0.7.1"
     }
 
     buildTypes {

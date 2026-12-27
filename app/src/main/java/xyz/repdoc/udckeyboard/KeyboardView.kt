@@ -20,7 +20,7 @@ import kotlin.math.abs
 
 enum class LayoutMode { PHONETIC, JATIYO, PROBHAT, ENGLISH, SYMBOLS, SYMBOLS2, EMOJI, NUMBER_PAD }
 
-enum class KeyType { CHAR, SHIFT, BACKSPACE, SPACE, ENTER, SYMBOL_TOGGLE, SYMBOL_PAGE, EMOJI_TOGGLE, COMMA, PERIOD, GLOBE }
+enum class KeyType { CHAR, SHIFT, BACKSPACE, SPACE, ENTER, SYMBOL_TOGGLE, SYMBOL_PAGE, EMOJI_TOGGLE, COMMA, PERIOD }
 
 /** Panels that replace the key area (phase 4). */
 enum class Panel { NONE, CLIPBOARD, QUICK_EDIT, TOOLS }
@@ -72,6 +72,31 @@ interface KeyboardListener {
     fun onTranslateCopy()
     /** Download / retry the language pack. */
     fun onTranslateDownload()
+    /**
+     * Strip Translate button (v0.7.1, owner decision): one tap
+     * translates in place, direction auto-detected — the selected
+     * text when there is a selection, otherwise the whole field
+     * text; an empty field opens the real-time translate preview.
+     * After a one-click replace an Undo chip shows in the strip.
+     */
+    fun onTranslateButton()
+    /** Undo chip tap: restore the text replaced by one-click translate. */
+    fun onUndoTranslate()
+    /** Extra-keys row key event; [shift] extends selection. */
+    fun onExtraKey(key: ExtraKey, shift: Boolean)
+    /** Letter/symbol key pressed while CTRL and/or ALT is armed. */
+    fun onModifiedKey(text: String, ctrl: Boolean, alt: Boolean, shift: Boolean)
+}
+
+/**
+ * Termux-style extra keys (v0.7.1, owner layout): two compact rows
+ * below the suggestion bar. CTRL/ALT are sticky one-shot modifiers
+ * handled in the view; EXPAND collapses/expands the rows; the rest
+ * are sent to the service as key events.
+ */
+enum class ExtraKey {
+    ESC, MENU, EXPAND, HOME, UP, END, PGUP,
+    TAB, CTRL, ALT, LEFT, DOWN, RIGHT, PGDN
 }
 
 /** Real-time translate preview-row state (v0.7.0), set by the service. */
@@ -82,11 +107,13 @@ enum class TranslateStatus { READY, CHECKING, MISSING, DOWNLOADING, FAILED, PASS
  * drawing): lavender gradient background, white keys with large corner
  * radius (6dp since v0.7.0, owner: squarer keys) and soft shadow,
  * light blue-grey function keys, blue enter.
- * Top strip (v0.6.6): gear button (every tool + layout row inside),
- * widest always-visible suggestion view, right emoji + mic. Layout
- * switching is spacebar swipe / globe / gear-panel layout row — no
- * অ|En pill (owner: swipe already does it). Bottom row: 123 / globe / comma /
- * spacebar (keyboard icon + layout name) / period-dari / blue enter.
+ * Top strip (v0.7.1): gear button (every tool + layout row inside),
+ * widest always-visible suggestion view, right translate + mic.
+ * Below the strip, the Termux-style extra-keys rows (ESC/HOME/arrows/
+ * CTRL/ALT..., owner layout, default on, collapsible). Layout
+ * switching is spacebar swipe / gear-panel layout row — no অ|En pill
+ * and no globe key (owner v0.7.1). Bottom row: 123 / emoji / comma /
+ * spacebar (faded layout name) / period-dari / blue enter.
  * No Bangla sub-labels under the Latin keys (owner correction); corner
  * hints for long-press numbers/symbols stay small as before, and
  * Jatiyo/Probhat keep shift variants as corner hints.
@@ -194,8 +221,15 @@ class KeyboardView(context: Context) : View(context) {
     private var toolHeightPlusRect = RectF()
     private var toolSettingsRect = RectF()
     private var toolLayoutRects: List<Pair<LayoutMode, RectF>> = emptyList()
-    private var emojiPickRect = RectF()
+    private var translatePickRect = RectF()
     private var micRect = RectF()
+    // Extra-keys rows (v0.7.1): placed targets + sticky modifiers.
+    private data class PlacedExtra(val key: ExtraKey, val rect: RectF)
+    private var extraPlaced: List<PlacedExtra> = emptyList()
+    private var extraHandleRect = RectF()
+    private var ctrlArmed = false
+    private var altArmed = false
+    private var pressedExtra: PlacedExtra? = null
     private var toolTranslateRect = RectF()
     // Real-time translate (v0.7.0): preview block above the strip.
     var translateMode: Boolean = false
@@ -208,6 +242,13 @@ class KeyboardView(context: Context) : View(context) {
         set(value) { field = value; invalidate() }
     /** True when the preview holds a real translation (Insert/Copy live). */
     var translateHasResult: Boolean = false
+        set(value) { field = value; invalidate() }
+    /**
+     * Undo chip in the suggestion bar (v0.7.1): shown ~6s after a
+     * one-click translate replace; tap restores the original text.
+     * The service owns the timer and dismisses it on typing.
+     */
+    var undoVisible: Boolean = false
         set(value) { field = value; invalidate() }
     private var translateRowRect = RectF()
     private var translateChipRect = RectF()
@@ -228,6 +269,42 @@ class KeyboardView(context: Context) : View(context) {
         return dp((base * Prefs.heightPercent(context) / 100f)
             .coerceIn(78f, 106f))
     }
+
+    /**
+     * Extra-keys rows height (v0.7.1), below the suggestion bar and
+     * above the letter keys. Default ON (owner order); Advanced
+     * settings can hide it, and the expand key collapses it to a
+     * slim handle (remembered). Expanded: two rows of ~38dp portrait
+     * / ~34dp landscape at 100% height, scaled by the height slider
+     * within bounds, so the keyboard grows by ~82dp portrait.
+     * The height counts toward the total in every mode (emoji panel,
+     * number pad and panels keep the replaced layout's height, so
+     * nothing jumps); the rows themselves draw only on letter/symbol
+     * layouts with no panel open (translate mode included).
+     */
+    private fun extraKeysEnabled(): Boolean =
+        prefs().getBoolean(Prefs.KEY_EXTRA_KEYS, true)
+
+    private fun extraKeysCollapsed(): Boolean =
+        prefs().getBoolean(Prefs.KEY_EXTRA_KEYS_COLLAPSED, false)
+
+    private fun extraRowHeight(): Float {
+        val landscape = resources.configuration.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val base = if (landscape) 34f else 38f
+        return dp((base * Prefs.heightPercent(context) / 100f)
+            .coerceIn(32f, 44f))
+    }
+
+    private fun extraKeysHeight(): Float {
+        if (!extraKeysEnabled()) return 0f
+        return if (extraKeysCollapsed()) dp(23f)
+        else extraRowHeight() * 2f + dp(6f)
+    }
+
+    private fun extraKeysVisible(): Boolean =
+        extraKeysEnabled() && panel == Panel.NONE &&
+            mode != LayoutMode.EMOJI && mode != LayoutMode.NUMBER_PAD
 
     /** Voice state, set by the service. */
     var voiceListening: Boolean = false
@@ -1024,7 +1101,7 @@ class KeyboardView(context: Context) : View(context) {
         val bangla = baseMode() != LayoutMode.ENGLISH
         return listOf(
             Key(if (symbolMode) "ABC" else "123", type = KeyType.SYMBOL_TOGGLE, weight = 1.3f),
-            Key("", type = KeyType.GLOBE, weight = 1.1f),
+            Key("", type = KeyType.EMOJI_TOGGLE, weight = 1.1f),
             Key(",", hint = "…", type = KeyType.COMMA, weight = 1f),
             Key(layoutName(), type = KeyType.SPACE, weight = 4.0f),
             Key(if (bangla) "।" else ".", hint = "…", type = KeyType.PERIOD, weight = 1f),
@@ -1089,10 +1166,14 @@ class KeyboardView(context: Context) : View(context) {
             else -> rows().size
         }
         val trH = translateRowHeight()
+        // Extra-keys rows (v0.7.1) add their height in every mode so
+        // emoji/pad/panels keep the letter layout's total height.
+        val extraH = extraKeysHeight()
         val height = if (panel == Panel.TOOLS) {
-            (trH + stripH + dp(392f)).toInt()
+            (trH + stripH + extraH + dp(392f)).toInt()
         } else {
-            (trH + stripH + rowCount * keyH + (rowCount - 1) * dp(3f) + dp(7f)).toInt()
+            (trH + stripH + extraH + rowCount * keyH +
+                (rowCount - 1) * dp(3f) + dp(7f)).toInt()
         }
         setMeasuredDimension(width, height)
     }
@@ -1107,9 +1188,10 @@ class KeyboardView(context: Context) : View(context) {
         val trH = translateRowHeight()
         stripRect = RectF(0f, trH, width.toFloat(), trH + stripH)
         layoutTranslateRow(trH)
-        // Strip (owner v0.6.6): [gear] [suggestion — widest] [emoji]
-        // [mic]. No অ|En pill: spacebar swipe / globe switch layouts,
-        // and the gear panel carries a layout row too.
+        // Strip (owner v0.7.1): [gear] [suggestion — widest]
+        // [translate] [mic]. No অ|En pill and no globe key: spacebar
+        // swipe switches layouts, gear panel carries a layout row,
+        // emoji moved to the bottom row where globe was.
         val pillTop = trH + dp(5f)
         val pillBottom = trH + stripH - dp(5f)
         val rightW = minOf(dp(88f), width * 0.26f)
@@ -1120,7 +1202,7 @@ class KeyboardView(context: Context) : View(context) {
         centrePillRect = RectF(gearRect.right + dp(6f), pillTop,
             rightPillRect.left - dp(6f), pillBottom)
         suggestionRect = centrePillRect
-        emojiPickRect = RectF(rightPillRect.left, pillTop,
+        translatePickRect = RectF(rightPillRect.left, pillTop,
             rightPillRect.centerX(), pillBottom)
         micRect = RectF(rightPillRect.centerX(), pillTop,
             rightPillRect.right, pillBottom)
@@ -1144,8 +1226,9 @@ class KeyboardView(context: Context) : View(context) {
                     suggestionRect.bottom)
             }
         }
+        layoutExtraKeys(trH + stripH + dp(2f))
         val result = mutableListOf<PlacedKey>()
-        var y = trH + stripH + dp(2f)
+        var y = trH + stripH + extraKeysHeight() + dp(2f)
         // Key unit from the 10-key row: 10 units + 9 inner gaps + 2 side
         // pads (= gap each) exactly fill the width. The inset 9-key row
         // (all weight 1) reuses that unit and is centred; every other row
@@ -1167,7 +1250,8 @@ class KeyboardView(context: Context) : View(context) {
                 if (numberRowOn && returnIsLetter) 1 else 0
             // Replaced layout's 3dp gap (v0.6.6) goes into the pad row
             // height so total height matches.
-            val totalH = replacedRows * keyH + (replacedRows - 1) * dp(3f)
+            val totalH = replacedRows * keyH + (replacedRows - 1) * dp(3f) +
+                extraKeysHeight()
             (totalH - (padRows.size - 1) * gap) / padRows.size
         } else keyH
         for (row in padRows) {
@@ -1187,6 +1271,215 @@ class KeyboardView(context: Context) : View(context) {
         }
         placed = result
         layoutPanel()
+    }
+
+
+    /**
+     * Extra-keys geometry (v0.7.1): owner Termux layout, arrangement
+     * only — own theme drawing, no black bar.
+     * Row A: ESC | menu | expand | HOME | up | END | PGUP
+     * Row B: tab | CTRL | ALT | left | down | right | PGDN
+     * Seven equal cells per row: at 320dp each cell is ~43dp wide,
+     * at 393dp ~54dp; row height ~38dp portrait (see extraRowHeight).
+     * Collapsed: one slim full-width handle with the expand icon.
+     */
+    private fun layoutExtraKeys(top: Float) {
+        extraPlaced = emptyList()
+        extraHandleRect = RectF()
+        if (!extraKeysVisible()) return
+        val sidePad = dp(5f)
+        val gap = dp(3f)
+        if (extraKeysCollapsed()) {
+            extraHandleRect = RectF(sidePad, top, width - sidePad,
+                top + dp(20f))
+            return
+        }
+        val rowH = extraRowHeight()
+        val rows = listOf(
+            listOf(ExtraKey.ESC, ExtraKey.MENU, ExtraKey.EXPAND,
+                ExtraKey.HOME, ExtraKey.UP, ExtraKey.END, ExtraKey.PGUP),
+            listOf(ExtraKey.TAB, ExtraKey.CTRL, ExtraKey.ALT,
+                ExtraKey.LEFT, ExtraKey.DOWN, ExtraKey.RIGHT, ExtraKey.PGDN)
+        )
+        val cellW = (width - sidePad * 2f - gap * 6f) / 7f
+        val result = mutableListOf<PlacedExtra>()
+        rows.forEachIndexed { rowIdx, row ->
+            val y = top + rowIdx * (rowH + gap)
+            row.forEachIndexed { colIdx, key ->
+                val x = sidePad + colIdx * (cellW + gap)
+                result.add(PlacedExtra(key, RectF(x, y, x + cellW, y + rowH)))
+            }
+        }
+        extraPlaced = result
+    }
+
+    private fun extraKeyAt(x: Float, y: Float): PlacedExtra? =
+        extraPlaced.firstOrNull { it.rect.contains(x, y) }
+
+    /** Menu icon: three outline lines (own drawing). */
+    private fun drawMenuIcon(canvas: Canvas, rect: RectF, color: Int) {
+        val cx = rect.centerX(); val cy = rect.centerY()
+        iconStroke(color)
+        for (dy in listOf(-6f, 0f, 6f)) {
+            canvas.drawLine(cx - dp(9f), cy + dp(dy), cx + dp(9f),
+                cy + dp(dy), paint)
+        }
+        paint.style = Paint.Style.FILL
+    }
+
+    /** Expand/collapse icon: up chevron over down chevron. */
+    private fun drawExpandIcon(canvas: Canvas, rect: RectF, color: Int) {
+        val cx = rect.centerX(); val cy = rect.centerY()
+        iconStroke(color)
+        val up = Path().apply {
+            moveTo(cx - dp(7f), cy - dp(2.5f)); lineTo(cx, cy - dp(9f))
+            lineTo(cx + dp(7f), cy - dp(2.5f))
+        }
+        canvas.drawPath(up, paint)
+        val down = Path().apply {
+            moveTo(cx - dp(7f), cy + dp(2.5f)); lineTo(cx, cy + dp(9f))
+            lineTo(cx + dp(7f), cy + dp(2.5f))
+        }
+        canvas.drawPath(down, paint)
+        paint.style = Paint.Style.FILL
+    }
+
+    /** Tab icon: right arrow over left arrow between end bars. */
+    private fun drawTabIcon(canvas: Canvas, rect: RectF, color: Int) {
+        val cx = rect.centerX(); val cy = rect.centerY()
+        iconStroke(color)
+        canvas.drawLine(cx - dp(10f), cy - dp(4f), cx + dp(7f),
+            cy - dp(4f), paint)
+        val headR = Path().apply {
+            moveTo(cx + dp(2f), cy - dp(8.5f)); lineTo(cx + dp(8f), cy - dp(4f))
+            lineTo(cx + dp(2f), cy + dp(0.5f))
+        }
+        canvas.drawPath(headR, paint)
+        canvas.drawLine(cx + dp(10f), cy + dp(5f), cx - dp(7f),
+            cy + dp(5f), paint)
+        val headL = Path().apply {
+            moveTo(cx - dp(2f), cy + dp(0.5f)); lineTo(cx - dp(8f), cy + dp(5f))
+            lineTo(cx - dp(2f), cy + dp(9.5f))
+        }
+        canvas.drawPath(headL, paint)
+        paint.style = Paint.Style.FILL
+    }
+
+    /** Direction arrow icon for the extra-keys row. */
+    private fun drawArrowIcon(canvas: Canvas, rect: RectF, key: ExtraKey,
+                              color: Int) {
+        val cx = rect.centerX(); val cy = rect.centerY()
+        iconStroke(color)
+        val path = Path()
+        when (key) {
+            ExtraKey.UP -> {
+                path.moveTo(cx, cy - dp(9f)); path.lineTo(cx, cy + dp(9f))
+                path.moveTo(cx - dp(6f), cy - dp(3f)); path.lineTo(cx, cy - dp(9f))
+                path.lineTo(cx + dp(6f), cy - dp(3f))
+            }
+            ExtraKey.DOWN -> {
+                path.moveTo(cx, cy - dp(9f)); path.lineTo(cx, cy + dp(9f))
+                path.moveTo(cx - dp(6f), cy + dp(3f)); path.lineTo(cx, cy + dp(9f))
+                path.lineTo(cx + dp(6f), cy + dp(3f))
+            }
+            ExtraKey.LEFT -> {
+                path.moveTo(cx + dp(9f), cy); path.lineTo(cx - dp(9f), cy)
+                path.moveTo(cx - dp(3f), cy - dp(6f)); path.lineTo(cx - dp(9f), cy)
+                path.lineTo(cx - dp(3f), cy + dp(6f))
+            }
+            else -> { // RIGHT
+                path.moveTo(cx - dp(9f), cy); path.lineTo(cx + dp(9f), cy)
+                path.moveTo(cx + dp(3f), cy - dp(6f)); path.lineTo(cx + dp(9f), cy)
+                path.lineTo(cx + dp(3f), cy + dp(6f))
+            }
+        }
+        canvas.drawPath(path, paint)
+        paint.style = Paint.Style.FILL
+    }
+
+    /**
+     * Extra-keys rows drawing (v0.7.1): function-key surface, squarer
+     * 6dp radius like the letter keys, all twelve themes. Armed
+     * CTRL/ALT get the enter colour, white label and the green LED
+     * dot (same language as caps lock).
+     */
+    private fun drawExtraKeys(canvas: Canvas) {
+        if (!extraKeysVisible()) return
+        if (extraKeysCollapsed()) {
+            if (extraHandleRect.isEmpty) return
+            drawCard(canvas, extraHandleRect, theme.keyFunctionBg, dp(6f))
+            drawExpandIcon(canvas, extraHandleRect, theme.textSecondary)
+            return
+        }
+        for (pe in extraPlaced) {
+            val armed = (pe.key == ExtraKey.CTRL && ctrlArmed) ||
+                (pe.key == ExtraKey.ALT && altArmed)
+            val bg = when {
+                armed -> theme.enterBg
+                pressedExtra === pe -> theme.keyPressedBg
+                else -> theme.keyFunctionBg
+            }
+            drawCard(canvas, pe.rect, bg, dp(6f))
+            val color = if (armed) Color.WHITE else theme.text
+            when (pe.key) {
+                ExtraKey.MENU -> drawMenuIcon(canvas, pe.rect, color)
+                ExtraKey.EXPAND -> drawExpandIcon(canvas, pe.rect, color)
+                ExtraKey.TAB -> drawTabIcon(canvas, pe.rect, color)
+                ExtraKey.UP, ExtraKey.DOWN, ExtraKey.LEFT, ExtraKey.RIGHT ->
+                    drawArrowIcon(canvas, pe.rect, pe.key, color)
+                else -> {
+                    val label = pe.key.name
+                    textPaint.color = color
+                    textPaint.isFakeBoldText = true
+                    var labelSp = 14f
+                    textPaint.textSize = sp(labelSp)
+                    while (labelSp > 10f &&
+                        textPaint.measureText(label) > pe.rect.width() - dp(6f)) {
+                        labelSp -= 0.5f
+                        textPaint.textSize = sp(labelSp)
+                    }
+                    val ty = pe.rect.centerY() -
+                        (textPaint.descent() + textPaint.ascent()) / 2f
+                    canvas.drawText(label, pe.rect.centerX(), ty, textPaint)
+                    textPaint.isFakeBoldText = false
+                }
+            }
+            if (armed) {
+                val dotCx = pe.rect.right - dp(8f)
+                val dotCy = pe.rect.top + dp(8f)
+                paint.color = Color.WHITE
+                canvas.drawCircle(dotCx, dotCy, dp(4.2f), paint)
+                paint.color = Color.parseColor("#16A34A")
+                canvas.drawCircle(dotCx, dotCy, dp(3f), paint)
+            }
+        }
+    }
+
+    /** Fire one extra key (tap, or arrow repeat while held). */
+    private fun fireExtraKey(key: ExtraKey) {
+        val l = listener ?: return
+        when (key) {
+            ExtraKey.EXPAND -> {
+                val collapsed = !extraKeysCollapsed()
+                prefs().edit()
+                    .putBoolean(Prefs.KEY_EXTRA_KEYS_COLLAPSED, collapsed)
+                    .apply()
+                keyFeedback()
+                requestLayout()
+                invalidate()
+            }
+            ExtraKey.CTRL -> { ctrlArmed = !ctrlArmed; invalidate() }
+            ExtraKey.ALT -> { altArmed = !altArmed; invalidate() }
+            else -> {
+                l.onExtraKey(key, shiftOn)
+                // One-shot shift is consumed by the arrow/Home/End
+                // selection extension, like a typed character.
+                if (shiftState == ShiftState.ONE_SHOT) {
+                    shiftState = ShiftState.OFF
+                    invalidate()
+                }
+            }
+        }
     }
 
     /**
@@ -1239,6 +1532,8 @@ class KeyboardView(context: Context) : View(context) {
     /** Rects for the open panel (header buttons, clipboard rows, quick-edit grid). */
     private fun layoutPanel() {
         // Panel sits below strip (+ translate block when it is on).
+        // Extra-keys rows hide while a panel is open; their height
+        // goes to the panel area so the total height does not jump.
         val stripH = translateRowHeight() + stripHeight()
         val headerH = dp(48f)
         val gap = dp(4f)
@@ -1533,6 +1828,25 @@ class KeyboardView(context: Context) : View(context) {
         paint.style = Paint.Style.FILL
     }
 
+    /** Undo icon: curved arrow pointing back (own drawing). */
+    private fun drawUndoIcon(canvas: Canvas, rect: RectF, color: Int) {
+        val cx = rect.centerX()
+        val cy = rect.centerY()
+        iconStroke(color)
+        // Arc opening at top-left, arrowhead at its left end.
+        canvas.drawArc(
+            RectF(cx - dp(8f), cy - dp(7f), cx + dp(8f), cy + dp(9f)),
+            150f, 260f, false, paint
+        )
+        val head = Path().apply {
+            moveTo(cx - dp(11f), cy - dp(1f))
+            lineTo(cx - dp(6.5f), cy - dp(4.5f))
+            lineTo(cx - dp(5f), cy + dp(1f))
+        }
+        canvas.drawPath(head, paint)
+        paint.style = Paint.Style.FILL
+    }
+
     /** Swap icon for the direction chip: two small opposite arrows. */
     private fun drawSwapIcon(canvas: Canvas, cx: Float, cy: Float, color: Int) {
         iconStroke(color)
@@ -1746,22 +2060,6 @@ class KeyboardView(context: Context) : View(context) {
         paint.style = Paint.Style.FILL
     }
 
-    /** Outline globe icon (own drawing). */
-    private fun drawGlobeIcon(canvas: Canvas, rect: RectF, color: Int) {
-        val cx = rect.centerX()
-        val cy = rect.centerY()
-        val r = dp(11f)
-        iconStroke(color)
-        canvas.drawCircle(cx, cy, r, paint)
-        canvas.drawOval(RectF(cx - r * 0.45f, cy - r, cx + r * 0.45f, cy + r), paint)
-        // Latitude chords clipped to the circle (half-width 0.9r).
-        canvas.drawLine(cx - r * 0.9f, cy - r * 0.42f,
-            cx + r * 0.9f, cy - r * 0.42f, paint)
-        canvas.drawLine(cx - r * 0.9f, cy + r * 0.42f,
-            cx + r * 0.9f, cy + r * 0.42f, paint)
-        paint.style = Paint.Style.FILL
-    }
-
     /** Mic icon; while listening it pulses inside an accent circle. */
     private fun drawMicIcon(canvas: Canvas, rect: RectF) {
         val cx = rect.centerX()
@@ -1970,6 +2268,38 @@ class KeyboardView(context: Context) : View(context) {
                 canvas.drawText(shown, suggestionRect.centerX(), ty,
                     textPaint)
             }
+            undoVisible -> {
+                // Undo chip (v0.7.1): accent chip + label take the
+                // suggestion bar for ~6s after a one-click translate
+                // replace. Whole bar is the tap target.
+                val chipW = minOf(dp(96f), suggestionRect.width() * 0.55f)
+                val chip = RectF(suggestionRect.left + dp(4f),
+                    suggestionRect.top + dp(4f),
+                    suggestionRect.left + dp(4f) + chipW,
+                    suggestionRect.bottom - dp(4f))
+                paint.color = theme.enterBg
+                canvas.drawRoundRect(chip, dp(7f), dp(7f), paint)
+                val iconRect = RectF(chip.left + dp(8f), chip.top,
+                    chip.left + dp(34f), chip.bottom)
+                drawUndoIcon(canvas, iconRect, Color.WHITE)
+                textPaint.color = Color.WHITE
+                textPaint.isFakeBoldText = true
+                textPaint.textSize = sp(15f)
+                ty = chip.centerY() -
+                    (textPaint.descent() + textPaint.ascent()) / 2f
+                canvas.drawText("Undo",
+                    (iconRect.right + chip.right) / 2f, ty, textPaint)
+                textPaint.isFakeBoldText = false
+                val restW = suggestionRect.right - chip.right
+                if (restW > dp(76f)) {
+                    textPaint.color = theme.textSecondary
+                    textPaint.textSize = sp(14f)
+                    ty = suggestionRect.centerY() -
+                        (textPaint.descent() + textPaint.ascent()) / 2f
+                    canvas.drawText("Translated",
+                        chip.right + restW / 2f, ty, textPaint)
+                }
+            }
             candidateRects.isNotEmpty() -> {
                 candidateRects.forEachIndexed { i, (text, rect) ->
                     if (i == 0) {
@@ -2030,9 +2360,12 @@ class KeyboardView(context: Context) : View(context) {
             }
         }
 
-        // Right pill: emoji + mic.
+        // Right pill (v0.7.1): translate + mic. Emoji moved to the
+        // bottom row where the globe key was; this button translates
+        // the selection (or whole field) in one tap, with Undo.
         drawCard(canvas, rightPillRect, theme.pillBg, radius)
-        drawEmojiIcon(canvas, emojiPickRect, theme.textSecondary)
+        drawTranslateIcon(canvas, translatePickRect,
+            if (translateMode) theme.accent else theme.textSecondary)
         drawMicIcon(canvas, micRect)
     }
 
@@ -2079,7 +2412,7 @@ class KeyboardView(context: Context) : View(context) {
             drawPencilIcon(canvas, r, c)
         }
         // Layouts row (v0.6.6): replaces the removed অ|En pill.
-        // Spacebar swipe / globe still switch; this is the visible way.
+        // Spacebar swipe still switches; this is the visible way.
         val layoutLabelY = toolPadRect.bottom + dp(24f)
         textPaint.color = theme.text
         textPaint.textSize = sp(14f)
@@ -2311,6 +2644,7 @@ class KeyboardView(context: Context) : View(context) {
         }
         drawTranslateRow(canvas)
         drawStrip(canvas)
+        drawExtraKeys(canvas)
         drawPressedOverlay(canvas)
 
         if (panel != Panel.NONE) {
@@ -2371,7 +2705,7 @@ class KeyboardView(context: Context) : View(context) {
                     }
                 }
                 KeyType.BACKSPACE -> drawBackspaceIcon(canvas, pk.rect, theme.text)
-                KeyType.GLOBE -> drawGlobeIcon(canvas, pk.rect, theme.text)
+                KeyType.EMOJI_TOGGLE -> drawEmojiIcon(canvas, pk.rect, theme.text)
                 KeyType.ENTER -> {
                     if (enterActionLabel.isNotEmpty()) {
                         // Editor action (Search/Send/...) named on the key
@@ -2565,6 +2899,38 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun fireKey(key: Key) {
         val l = listener ?: return
+        // Sticky CTRL/ALT (v0.7.1): the next character key becomes a
+        // modified key event (Ctrl+C, Alt+letter...) instead of
+        // typing, then the modifier releases. Shift state rides
+        // along as meta; caps lock stays, one-shot is consumed.
+        if ((ctrlArmed || altArmed) &&
+            (key.type == KeyType.CHAR || key.type == KeyType.COMMA ||
+                key.type == KeyType.PERIOD || key.type == KeyType.SPACE ||
+                key.type == KeyType.ENTER ||
+                key.type == KeyType.BACKSPACE)) {
+            var out = when (key.type) {
+                KeyType.COMMA -> ","
+                KeyType.PERIOD -> key.label
+                KeyType.SPACE -> " "
+                KeyType.ENTER -> "\n"
+                KeyType.BACKSPACE -> "\b"
+                else -> key.output
+            }
+            if (shiftOn && key.shiftOutput.isNotEmpty()) {
+                out = key.shiftOutput
+            } else if (out.length == 1 && out[0].isLetter() &&
+                out[0].code < 128 && shiftOn) {
+                out = out.uppercase()
+            }
+            val ctrl = ctrlArmed; val alt = altArmed
+            ctrlArmed = false; altArmed = false
+            l.onModifiedKey(out, ctrl, alt, shiftOn)
+            if (shiftState == ShiftState.ONE_SHOT) {
+                shiftState = ShiftState.OFF
+            }
+            invalidate()
+            return
+        }
         when (key.type) {
             KeyType.CHAR -> {
                 var out = key.output
@@ -2595,7 +2961,6 @@ class KeyboardView(context: Context) : View(context) {
                 setMode(if (mode == LayoutMode.SYMBOLS2) LayoutMode.SYMBOLS
                     else LayoutMode.SYMBOLS2)
             KeyType.EMOJI_TOGGLE -> toggleEmojiPanel()
-            KeyType.GLOBE -> l.onSpaceSwipe()
         }
     }
 
@@ -2625,7 +2990,9 @@ class KeyboardView(context: Context) : View(context) {
 
     /** Strip target at a point: its rect and a long-press tooltip label. */
     private fun stripTarget(x: Float, y: Float): Pair<RectF, String>? = when {
-        emojiPickRect.contains(x, y) -> emojiPickRect to "Emoji"
+        undoVisible && suggestionRect.contains(x, y) ->
+            suggestionRect to "Undo translation"
+        translatePickRect.contains(x, y) -> translatePickRect to "Translate"
         micRect.contains(x, y) -> micRect to "Voice typing"
         candidateRects.any { it.second.contains(x, y) } ->
             candidateRects.first { it.second.contains(x, y) }.second to ""
@@ -2636,7 +3003,9 @@ class KeyboardView(context: Context) : View(context) {
     private fun stripTap(x: Float, y: Float) {
         val l = listener ?: return
         when {
-            emojiPickRect.contains(x, y) -> toggleEmojiPanel()
+            undoVisible && suggestionRect.contains(x, y) ->
+                l.onUndoTranslate()
+            translatePickRect.contains(x, y) -> l.onTranslateButton()
             micRect.contains(x, y) -> l.onVoice()
             candidateRects.any { it.second.contains(x, y) } ->
                 l.onCandidateTap(
@@ -2806,6 +3175,36 @@ class KeyboardView(context: Context) : View(context) {
                     }
                     return true
                 }
+                // Extra-keys rows / collapsed handle (v0.7.1).
+                if (extraKeysVisible()) {
+                    val extra = extraKeyAt(event.x, event.y)
+                    val onHandle = extraKeysCollapsed() &&
+                        extraHandleRect.contains(event.x, event.y)
+                    if (extra != null || onHandle) {
+                        pressed = null
+                        pressedExtra = extra
+                        pressedRect = extra?.rect ?: extraHandleRect
+                        keyFeedback()
+                        if (extra != null && extra.key in listOf(
+                                ExtraKey.UP, ExtraKey.DOWN,
+                                ExtraKey.LEFT, ExtraKey.RIGHT)) {
+                            // Arrow long-press repeat, like backspace.
+                            val longPressMs = prefs()
+                                .getInt(Prefs.KEY_LONG_PRESS_MS, 300).toLong()
+                            val runnable = object : Runnable {
+                                override fun run() {
+                                    longPressFired = true
+                                    fireExtraKey(extra.key)
+                                    handler.postDelayed(this, 60)
+                                }
+                            }
+                            repeatRunnable = runnable
+                            handler.postDelayed(runnable, longPressMs)
+                        }
+                        invalidate()
+                        return true
+                    }
+                }
                 pressed = keyAt(event.x, event.y)
                 val pk = pressed
                 if (pk != null) {
@@ -2886,7 +3285,8 @@ class KeyboardView(context: Context) : View(context) {
                     updateVariantHighlight(event.x, event.y)
                     return true
                 }
-                if (pressed != null && pressed!!.key.type != KeyType.SPACE &&
+                if (((pressed != null && pressed!!.key.type != KeyType.SPACE) ||
+                        pressedExtra != null) &&
                     (abs(event.x - downX) > dp(28f) || abs(event.y - downY) > dp(28f))
                 ) {
                     // Finger slid off the key: stop repeat/long-press so
@@ -2943,6 +3343,24 @@ class KeyboardView(context: Context) : View(context) {
                     cursorMode = false
                     invalidate()
                     listener?.onChar(vp.variants[vp.selected])
+                    return true
+                }
+                // Extra key tap (arrow repeat already fired while held).
+                val extra = pressedExtra
+                pressedExtra = null
+                if (extra != null || (extraKeysCollapsed() &&
+                        extraHandleRect.contains(downX, downY))) {
+                    if (!longPressFired) {
+                        val rect = extra?.rect ?: extraHandleRect
+                        val slop = dp(8f)
+                        if (event.x >= rect.left - slop &&
+                            event.x <= rect.right + slop &&
+                            event.y >= rect.top - slop &&
+                            event.y <= rect.bottom + slop) {
+                            fireExtraKey(extra?.key ?: ExtraKey.EXPAND)
+                        }
+                    }
+                    invalidate()
                     return true
                 }
                 val pk = pressed
@@ -3019,6 +3437,7 @@ class KeyboardView(context: Context) : View(context) {
                 popupLabel = null
                 variantPopup = null
                 pressed = null
+                pressedExtra = null
                 cursorMode = false
                 invalidate()
                 return true

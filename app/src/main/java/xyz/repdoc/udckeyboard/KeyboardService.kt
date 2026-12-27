@@ -84,6 +84,21 @@ class KeyboardService : InputMethodService(), KeyboardListener {
     private var lastTranslation = ""
     private var translateRunnable: Runnable? = null
 
+    /**
+     * One-click translate Undo (owner v0.7.1): after a replace, the
+     * exact original text, the inserted translation and the original
+     * selection/cursor (absolute offsets, -1 when the editor does
+     * not report them) are kept ~6s. Typing dismisses it.
+     */
+    private data class UndoState(
+        val original: String,
+        val inserted: String,
+        val selStart: Int,
+        val selEnd: Int
+    )
+    private var undoState: UndoState? = null
+    private var undoRunnable: Runnable? = null
+
     private var clipboardManager: ClipboardManager? = null
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
         captureClipboard()
@@ -117,6 +132,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        clearUndo()
         if (composing.isNotEmpty()) {
             // Drop the editor's composing span too; clearing only our
             // buffer would leave a stale region the next
@@ -237,6 +253,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
     }
 
     override fun onFinishInput() {
+        clearUndo()
         stopVoice()
         commitComposing()
         super.onFinishInput()
@@ -357,8 +374,48 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         return if (afterConsonant) text else independent
     }
 
-    override fun onChar(text: String) {
+    /**
+     * Abandon the composing word without committing it: replace the
+     * editor's composing region with nothing, then finish the span.
+     * Used when a selection action must not resurrect the word.
+     */
+    private fun abandonComposing() {
+        if (composing.isEmpty()) return
+        composing.clear()
+        keyboardView?.candidates = emptyList()
         val ic = currentInputConnection ?: return
+        ic.setComposingText("", 1)
+        ic.finishComposingText()
+    }
+
+    /**
+     * Delete the current selection exactly, if there is one.
+     * Returns true when a selection was deleted. Any composing word
+     * is abandoned first (never committed back), then the selection
+     * is re-checked — clearing the composing region may itself have
+     * been the selection — and replaced with nothing.
+     */
+    private fun deleteSelectionIfAny(): Boolean {
+        val ic = currentInputConnection ?: return false
+        if (ic.getSelectedText(0).isNullOrEmpty()) return false
+        abandonComposing()
+        if (!ic.getSelectedText(0).isNullOrEmpty()) {
+            ic.commitText("", 1)
+        }
+        lastWord = ""
+        keyboardView?.candidates = emptyList()
+        keyboardView?.hasSelection = false
+        return true
+    }
+
+    override fun onChar(text: String) {
+        clearUndo() // typing dismisses the translate Undo chip
+        val ic = currentInputConnection ?: return
+        // Typing with a selection replaces it (standard behaviour).
+        // Without this, the phonetic path appended to the composing
+        // buffer and setComposingText could leave/resurrect text
+        // instead of replacing the selection (owner v0.7.1).
+        deleteSelectionIfAny()
         val singleLetter = text.length == 1 && text[0].isLetter() && text[0].code < 128
         if (isPhonetic() && singleLetter) {
             composing.append(text)
@@ -377,7 +434,20 @@ class KeyboardService : InputMethodService(), KeyboardListener {
     }
 
     override fun onBackspace() {
+        clearUndo()
         val ic = currentInputConnection ?: return
+        // Owner v0.7.1: select text, tap backspace, the selected
+        // part is deleted. Root cause before: backspace checked the
+        // composing buffer first (deleting a Roman letter and
+        // re-setting the composing text, resurrecting the word), and
+        // otherwise deleted surrounding text before the cursor —
+        // neither deletes the selection itself. Long-press repeat
+        // calls this repeatedly: first call deletes the selection,
+        // later calls delete normally.
+        if (deleteSelectionIfAny()) {
+            scheduleTranslate()
+            return
+        }
         if (composing.isNotEmpty()) {
             composing.deleteCharAt(composing.length - 1)
             updateComposing()
@@ -442,6 +512,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
     }
 
     override fun onSpace() {
+        clearUndo()
         val ic = currentInputConnection ?: return
         if (composing.isNotEmpty()) {
             // Space always commits the parser conversion, even when
@@ -462,6 +533,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
     }
 
     override fun onCandidateTap(text: String) {
+        clearUndo()
         val ic = currentInputConnection ?: return
         if (composing.isEmpty()) {
             // Starter / next-word candidate tap: commit it plus a
@@ -580,18 +652,27 @@ class KeyboardService : InputMethodService(), KeyboardListener {
     // with the translation on explicit tap only.
 
     override fun onTranslateToggle() {
-        val view = keyboardView ?: return
-        translateEnabled = !translateEnabled
-        view.translateMode = translateEnabled
-        if (!translateEnabled) {
+        if (translateEnabled) {
+            val view = keyboardView ?: return
+            translateEnabled = false
+            view.translateMode = false
             translateSeq++
             translateRunnable?.let { mainHandler.removeCallbacks(it) }
             view.translatePreview = ""
             view.translateHasResult = false
             return
         }
+        enableTranslate(null)
+    }
+
+    /** Open the translate preview; [direction] null = remembered/layout. */
+    private fun enableTranslate(direction: Boolean?) {
+        val view = keyboardView ?: return
+        translateEnabled = true
+        view.translateMode = true
         val prefs = Prefs.prefs(this)
-        translateBnToEn = if (prefs.contains(Prefs.KEY_TRANSLATE_BN_TO_EN)) {
+        translateBnToEn = direction ?: if (
+            prefs.contains(Prefs.KEY_TRANSLATE_BN_TO_EN)) {
             prefs.getBoolean(Prefs.KEY_TRANSLATE_BN_TO_EN, true)
         } else {
             view.baseMode() != LayoutMode.ENGLISH
@@ -604,6 +685,219 @@ class KeyboardService : InputMethodService(), KeyboardListener {
             return
         }
         checkTranslatePack()
+    }
+
+    /** Direction auto-detect: Bangla script -> English, else -> Bangla. */
+    private fun autoBnToEn(text: String): Boolean {
+        val banglaChars = text.count { it.code in 0x0980..0x09FF }
+        val latinChars = text.count { it in 'a'..'z' || it in 'A'..'Z' }
+        return banglaChars >= latinChars
+    }
+
+    /** Show the Undo chip for ~6s (owner v0.7.1). */
+    private fun showUndo(state: UndoState) {
+        undoState = state
+        keyboardView?.undoVisible = true
+        undoRunnable?.let { mainHandler.removeCallbacks(it) }
+        val runnable = Runnable { clearUndo() }
+        undoRunnable = runnable
+        mainHandler.postDelayed(runnable, 6000)
+    }
+
+    private fun clearUndo() {
+        undoState = null
+        keyboardView?.undoVisible = false
+        undoRunnable?.let { mainHandler.removeCallbacks(it) }
+        undoRunnable = null
+    }
+
+    /**
+     * Undo chip tap: restore the exact original text and the
+     * original selection/cursor. Only while the inserted
+     * translation is still right before the cursor — if the user
+     * moved away, say so instead of deleting the wrong text.
+     */
+    override fun onUndoTranslate() {
+        val state = undoState ?: return
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(state.inserted.length, 0)
+            ?.toString()
+        if (before != state.inserted) {
+            clearUndo()
+            Toast.makeText(this, "Undo is no longer available",
+                Toast.LENGTH_SHORT).show()
+            return
+        }
+        ic.deleteSurroundingText(state.inserted.length, 0)
+        ic.commitText(state.original, 1)
+        if (state.selStart >= 0 && state.selEnd >= state.selStart) {
+            ic.setSelection(state.selStart, state.selEnd)
+        }
+        clearUndo()
+        lastWord = ""
+        keyboardView?.candidates = emptyList()
+        keyboardView?.hasSelection = state.selEnd > state.selStart &&
+            state.selStart >= 0
+        scheduleTranslate()
+    }
+
+    /**
+     * Strip Translate button (owner v0.7.1, decision 23:16): one
+     * tap translates in place, direction auto-detected. Selection
+     * -> translate the selection; no selection but the field has
+     * text -> translate the whole field (before + after cursor,
+     * 2000-char cap); empty field -> open the v0.7.0 preview /
+     * download state. After any one-click replace an Undo chip
+     * shows in the strip for ~6s; typing dismisses it. If the
+     * language pack is missing the preview/download state opens
+     * instead of failing silently and the text stays put, so after
+     * downloading the user taps Translate again. Password fields:
+     * never read, never translated. The gear-panel Translate card
+     * stays for the live-typing preview mode.
+     */
+    override fun onTranslateButton() {
+        if (sensitiveField) {
+            Toast.makeText(this,
+                "Translate is off in password fields",
+                Toast.LENGTH_SHORT).show()
+            return
+        }
+        val ic = currentInputConnection ?: return
+        val selected = ic.getSelectedText(0)?.toString()
+        if (!selected.isNullOrBlank()) {
+            translateSelectionInPlace(selected)
+        } else {
+            translateWholeField()
+        }
+    }
+
+    private fun translateSelectionInPlace(selected: String) {
+        val ic = currentInputConnection ?: return
+        val bnToEn = autoBnToEn(selected)
+        val core = selected.trim()
+        val leading = selected.takeWhile { it.isWhitespace() }
+        val trailing = selected.takeLastWhile { it.isWhitespace() }
+        // Absolute selection offsets for Undo, when the editor
+        // reports them and they match the selected text length.
+        val extracted = ic.getExtractedText(ExtractedTextRequest(), 0)
+        val selStart = extracted?.selectionStart ?: -1
+        val selEnd = extracted?.selectionEnd ?: -1
+        val undoSelStart =
+            if (selStart >= 0 && selEnd - selStart == selected.length) {
+                selStart
+            } else -1
+        val undoSelEnd = if (undoSelStart >= 0) selEnd else -1
+        translateEngine.checkPackDownloaded { downloaded ->
+            translatePackReady = downloaded
+            if (sensitiveField) return@checkPackDownloaded
+            if (!downloaded) {
+                enableTranslate(bnToEn)
+                Toast.makeText(this,
+                    "Download the language pack, then tap Translate again",
+                    Toast.LENGTH_LONG).show()
+                return@checkPackDownloaded
+            }
+            translateEngine.translate(bnToEn, core) { result ->
+                if (sensitiveField) return@translate
+                val now = currentInputConnection ?: return@translate
+                // Only replace if the selection is still the same
+                // text the user asked to translate.
+                if (now.getSelectedText(0)?.toString() != selected) {
+                    Toast.makeText(this, "Selection changed — try again",
+                        Toast.LENGTH_SHORT).show()
+                    return@translate
+                }
+                if (result.isNullOrBlank()) {
+                    Toast.makeText(this, "Translation failed",
+                        Toast.LENGTH_SHORT).show()
+                    return@translate
+                }
+                abandonComposing()
+                val inserted = leading + result.trim() + trailing
+                now.commitText(inserted, 1)
+                lastWord = ""
+                keyboardView?.candidates = emptyList()
+                keyboardView?.hasSelection = false
+                showUndo(UndoState(selected, inserted,
+                    undoSelStart, undoSelEnd))
+                scheduleTranslate()
+            }
+        }
+    }
+
+    private fun translateWholeField() {
+        // The composing word becomes real text first, so it is part
+        // of the whole-field translation instead of being lost.
+        commitComposing()
+        val ic = currentInputConnection ?: return
+        // Read one past the cap so over-long fields are detected,
+        // not silently truncated.
+        val before = ic.getTextBeforeCursor(2001, 0)?.toString() ?: ""
+        val after = ic.getTextAfterCursor(2001, 0)?.toString() ?: ""
+        val whole = before + after
+        if (whole.isBlank()) {
+            if (!translateEnabled) enableTranslate(null)
+            else scheduleTranslate(0)
+            return
+        }
+        if (whole.length > 2000) {
+            Toast.makeText(this,
+                "Text is too long to translate at once " +
+                    "(2000 characters max) — select a part instead",
+                Toast.LENGTH_LONG).show()
+            return
+        }
+        val bnToEn = autoBnToEn(whole)
+        val core = whole.trim()
+        val leading = whole.takeWhile { it.isWhitespace() }
+        val trailing = whole.takeLastWhile { it.isWhitespace() }
+        // Absolute cursor offset for Undo, when reported.
+        val extracted = ic.getExtractedText(ExtractedTextRequest(), 0)
+        val cursorAbs = extracted?.selectionStart ?: -1
+        // The whole text before the cursor was read (cap not hit),
+        // so a consistent editor reports cursor == before.length.
+        val undoCursor =
+            if (cursorAbs == before.length) cursorAbs else -1
+        translateEngine.checkPackDownloaded { downloaded ->
+            translatePackReady = downloaded
+            if (sensitiveField) return@checkPackDownloaded
+            if (!downloaded) {
+                enableTranslate(bnToEn)
+                Toast.makeText(this,
+                    "Download the language pack, then tap Translate again",
+                    Toast.LENGTH_LONG).show()
+                return@checkPackDownloaded
+            }
+            translateEngine.translate(bnToEn, core) { result ->
+                if (sensitiveField) return@translate
+                val now = currentInputConnection ?: return@translate
+                // Only replace if the field and cursor are exactly
+                // as they were when the user tapped Translate.
+                val nowBefore = now.getTextBeforeCursor(2001, 0)
+                    ?.toString() ?: ""
+                val nowAfter = now.getTextAfterCursor(2001, 0)
+                    ?.toString() ?: ""
+                if (nowBefore != before || nowAfter != after) {
+                    Toast.makeText(this, "Text changed — try again",
+                        Toast.LENGTH_SHORT).show()
+                    return@translate
+                }
+                if (result.isNullOrBlank()) {
+                    Toast.makeText(this, "Translation failed",
+                        Toast.LENGTH_SHORT).show()
+                    return@translate
+                }
+                val inserted = leading + result.trim() + trailing
+                now.deleteSurroundingText(before.length, after.length)
+                now.commitText(inserted, 1)
+                lastWord = ""
+                keyboardView?.candidates = emptyList()
+                keyboardView?.hasSelection = false
+                showUndo(UndoState(whole, inserted,
+                    undoCursor, undoCursor))
+                scheduleTranslate()
+            }
+        }
     }
 
     override fun onTranslateSwap() {
@@ -735,14 +1029,20 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         }
         val leading = raw.takeWhile { it.isWhitespace() }
         val trailing = raw.takeLastWhile { it.isWhitespace() }
+        // Absolute cursor offset for Undo, when reported and
+        // consistent with the source range before the cursor.
+        val cursorAbs = ic.getExtractedText(ExtractedTextRequest(), 0)
+            ?.selectionStart ?: -1
+        val undoCursor = if (cursorAbs >= raw.length) cursorAbs else -1
         ic.deleteSurroundingText(raw.length, 0)
         // Keep the user's spacing; add one trailing space when there
         // was none so typing can continue right after the insert.
-        ic.commitText(
-            leading + lastTranslation + trailing.ifEmpty { " " }, 1
-        )
+        val inserted = leading + lastTranslation + trailing.ifEmpty { " " }
+        ic.commitText(inserted, 1)
         lastWord = ""
         keyboardView?.candidates = emptyList()
+        // Same Undo chip as the one-click button (owner v0.7.1).
+        showUndo(UndoState(raw, inserted, undoCursor, undoCursor))
         scheduleTranslate()
     }
 
@@ -857,6 +1157,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull()?.trim().orEmpty()
                 if (text.isNotEmpty()) {
+                    clearUndo()
                     currentInputConnection?.commitText("$text ", 1)
                     scheduleTranslate()
                 }
@@ -898,6 +1199,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
     }
 
     override fun onEnter() {
+        clearUndo()
         commitComposing()
         lastWord = ""
         keyboardView?.candidates = emptyList()
@@ -964,6 +1266,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
     }
 
     override fun onClipboardPaste(item: ClipboardItem) {
+        clearUndo()
         val ic = currentInputConnection ?: return
         commitComposing()
         lastWord = ""
@@ -987,9 +1290,108 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         keyboardView?.clipboardItems = learnedDb.clipboardItems()
     }
 
+    // ---- extra keys row + sticky CTRL/ALT (v0.7.1) ----------------------
+    // Owner Termux layout below the suggestion bar. Arrows/Home/End/
+    // PgUp/PgDn/Esc/Menu/Tab go out as real key events (shift meta
+    // extends the selection); some apps ignore Esc/Menu/Pg keys —
+    // that is the app's choice, stated honestly. CTRL/ALT are armed
+    // in the view; the next character key arrives here as a modified
+    // key event (Ctrl+C/V/A/Z, Alt+letter) for terminal/editor apps.
+
+    override fun onExtraKey(key: ExtraKey, shift: Boolean) {
+        clearUndo() // cursor moves away from the replaced text
+        val ic = currentInputConnection ?: return
+        if (composing.isNotEmpty()) commitComposing()
+        lastWord = ""
+        keyboardView?.candidates = emptyList()
+        val code = when (key) {
+            ExtraKey.ESC -> KeyEvent.KEYCODE_ESCAPE
+            ExtraKey.MENU -> KeyEvent.KEYCODE_MENU
+            ExtraKey.TAB -> KeyEvent.KEYCODE_TAB
+            ExtraKey.HOME -> KeyEvent.KEYCODE_MOVE_HOME
+            ExtraKey.END -> KeyEvent.KEYCODE_MOVE_END
+            ExtraKey.PGUP -> KeyEvent.KEYCODE_PAGE_UP
+            ExtraKey.PGDN -> KeyEvent.KEYCODE_PAGE_DOWN
+            ExtraKey.UP -> KeyEvent.KEYCODE_DPAD_UP
+            ExtraKey.DOWN -> KeyEvent.KEYCODE_DPAD_DOWN
+            ExtraKey.LEFT -> KeyEvent.KEYCODE_DPAD_LEFT
+            ExtraKey.RIGHT -> KeyEvent.KEYCODE_DPAD_RIGHT
+            ExtraKey.EXPAND, ExtraKey.CTRL, ExtraKey.ALT -> return
+        }
+        val meta = if (shift) KeyEvent.META_SHIFT_ON or
+            KeyEvent.META_SHIFT_LEFT_ON else 0
+        sendKeyWithMeta(ic, code, meta)
+        scheduleTranslate()
+    }
+
+    override fun onModifiedKey(
+        text: String, ctrl: Boolean, alt: Boolean, shift: Boolean
+    ) {
+        clearUndo()
+        val ic = currentInputConnection ?: return
+        if (composing.isNotEmpty()) commitComposing()
+        lastWord = ""
+        keyboardView?.candidates = emptyList()
+        var meta = 0
+        if (ctrl) meta = meta or KeyEvent.META_CTRL_ON or
+            KeyEvent.META_CTRL_LEFT_ON
+        if (alt) meta = meta or KeyEvent.META_ALT_ON or
+            KeyEvent.META_ALT_LEFT_ON
+        if (shift) meta = meta or KeyEvent.META_SHIFT_ON or
+            KeyEvent.META_SHIFT_LEFT_ON
+        val code = keyCodeFor(text)
+        if (code != KeyEvent.KEYCODE_UNKNOWN) {
+            sendKeyWithMeta(ic, code, meta)
+        } else {
+            // No keycode for this character (e.g. a Bangla letter in
+            // Jatiyo/Probhat): send it with the meta state attached
+            // as a multiple-character key event; apps that read meta
+            // still see Ctrl/Alt, others insert the character.
+            val now = android.os.SystemClock.uptimeMillis()
+            ic.sendKeyEvent(KeyEvent(now, text, 0, meta))
+        }
+        scheduleTranslate()
+    }
+
+    private fun sendKeyWithMeta(
+        ic: android.view.inputmethod.InputConnection,
+        code: Int, meta: Int
+    ) {
+        val now = android.os.SystemClock.uptimeMillis()
+        ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0, meta))
+        ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0, meta))
+    }
+
+    /** Android keycode for a single character, or UNKNOWN. */
+    private fun keyCodeFor(text: String): Int {
+        if (text.length != 1) return KeyEvent.KEYCODE_UNKNOWN
+        val c = text[0]
+        return when {
+            c in 'a'..'z' -> KeyEvent.KEYCODE_A + (c - 'a')
+            c in 'A'..'Z' -> KeyEvent.KEYCODE_A + (c - 'A')
+            c in '0'..'9' -> KeyEvent.KEYCODE_0 + (c - '0')
+            c == ' ' -> KeyEvent.KEYCODE_SPACE
+            c == '\n' -> KeyEvent.KEYCODE_ENTER
+            c == '\b' -> KeyEvent.KEYCODE_DEL
+            c == ',' -> KeyEvent.KEYCODE_COMMA
+            c == '.' -> KeyEvent.KEYCODE_PERIOD
+            c == '-' -> KeyEvent.KEYCODE_MINUS
+            c == '=' -> KeyEvent.KEYCODE_EQUALS
+            c == '[' -> KeyEvent.KEYCODE_LEFT_BRACKET
+            c == ']' -> KeyEvent.KEYCODE_RIGHT_BRACKET
+            c == '\\' -> KeyEvent.KEYCODE_BACKSLASH
+            c == ';' -> KeyEvent.KEYCODE_SEMICOLON
+            c == '\'' -> KeyEvent.KEYCODE_APOSTROPHE
+            c == '/' -> KeyEvent.KEYCODE_SLASH
+            c == '`' -> KeyEvent.KEYCODE_GRAVE
+            else -> KeyEvent.KEYCODE_UNKNOWN
+        }
+    }
+
     // ---- quick edit + long-press x/c/v ----------------------------------
 
     override fun onEditAction(action: EditAction) {
+        clearUndo()
         val ic = currentInputConnection ?: return
         // Finish any composing phonetic word first so cut/copy/paste and
         // selection act on committed text, not the composing region.
