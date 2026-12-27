@@ -122,9 +122,31 @@ class KeyboardView(context: Context) : View(context) {
     val shiftOn: Boolean get() = shiftState != ShiftState.OFF
     private var lastShiftTapMs = 0L
 
-    /** Suggestion candidates; empty = toolbar strip. */
+    /** Suggestion candidates from the service (composing/next-word). */
     var candidates: List<String> = emptyList()
         set(value) { field = value; invalidate() }
+
+    /** False in password fields: suggestion bar shows no words. */
+    var suggestionsEnabled: Boolean = true
+        set(value) { field = value; invalidate() }
+
+    /**
+     * What the always-visible suggestion bar shows (v0.6.5): real
+     * candidates while composing / next-word after a word, otherwise
+     * tappable starter words so the bar never disappears on letter
+     * layouts. Empty only in the number pad (owner: no layout/words
+     * there — toolbar icons take the bar) and password fields.
+     */
+    private fun displayCandidates(): List<String> {
+        if (candidates.isNotEmpty()) return candidates
+        if (!suggestionsEnabled || mode == LayoutMode.NUMBER_PAD ||
+            mode == LayoutMode.EMOJI) return emptyList()
+        return if (baseMode() == LayoutMode.ENGLISH) {
+            listOf("I", "you", "the", "and", "thanks")
+        } else {
+            listOf("আমি", "আপনি", "কি", "না", "হবে")
+        }
+    }
 
     var panel: Panel = Panel.NONE
         private set
@@ -149,6 +171,7 @@ class KeyboardView(context: Context) : View(context) {
     private var leftPillRect = RectF()
     private var centrePillRect = RectF()
     private var rightPillRect = RectF()
+    private var suggestionRect = RectF()
     private var banglaPickRect = RectF()
     private var enPickRect = RectF()
     private var emojiPickRect = RectF()
@@ -893,18 +916,21 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     private fun stripHeight(): Float =
-        // Portrait pill is a full 48dp tap target; landscape keeps the
-        // strip shorter so the keys do not eat the whole screen.
+        // v0.6.5 main-view redesign: two rows — toolbar pills on top,
+        // a dedicated always-visible suggestion bar below (owner:
+        // "suggested view nai"). Landscape keeps both rows shorter.
         dp(if (resources.configuration.orientation ==
-            android.content.res.Configuration.ORIENTATION_LANDSCAPE) 50f else 58f)
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE) 82f else 98f)
 
     private fun keyHeight(): Float {
         val landscape = resources.configuration.orientation ==
             android.content.res.Configuration.ORIENTATION_LANDSCAPE
-        val base = if (landscape) 42f else 52f
-        // Floor so the 85% setting stays tappable (was 34dp landscape).
+        // v0.6.5: keys a step bigger by default (52->56dp portrait,
+        // 42->46dp landscape); height slider still scales on top.
+        val base = if (landscape) 46f else 56f
+        // Floor so the 85% setting stays tappable.
         return maxOf(dp(base * Prefs.heightPercent(context) / 100f),
-            dp(if (landscape) 38f else 44f))
+            dp(if (landscape) 42f else 48f))
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -928,7 +954,7 @@ class KeyboardView(context: Context) : View(context) {
             }
             else -> rows().size
         }
-        val height = (stripH + rowCount * (keyH + dp(6f)) + dp(10f)).toInt()
+        val height = (stripH + rowCount * (keyH + dp(5f)) + dp(8f)).toInt()
         setMeasuredDimension(width, height)
     }
 
@@ -936,13 +962,16 @@ class KeyboardView(context: Context) : View(context) {
         val keyH = keyHeight()
         // Pad keys are large; slightly tighter gaps than the letter
         // keyboard so the grid does not look sparse (v0.6.4).
-        val gap = if (mode == LayoutMode.NUMBER_PAD) dp(5f) else dp(6f)
+        val gap = dp(5f)
         val sidePad = dp(8f)
         val stripH = stripHeight()
         stripRect = RectF(0f, 0f, width.toFloat(), stripH)
         // Three pills: left অ|En, centre candidates/icons, right emoji+mic.
         val pillTop = dp(5f)
-        val pillBottom = stripH - dp(5f)
+        // Row 1: toolbar pills. Row 2: suggestion bar (full width).
+        val pillBottom = pillTop + dp(if (stripH > dp(90f)) 40f else 34f)
+        suggestionRect = RectF(sidePad, pillBottom + dp(4f),
+            width - sidePad, stripH - dp(5f))
         // Narrow screens give the centre pill more room (candidates and
         // toolbar icons were squeezed to ~31dp at 320dp width).
         val leftW = minOf(dp(96f), width * 0.30f)
@@ -971,29 +1000,34 @@ class KeyboardView(context: Context) : View(context) {
             rightPillRect.centerX(), pillBottom)
         micRect = RectF(rightPillRect.centerX(), pillTop,
             rightPillRect.right, pillBottom)
-        // Idle centre-pill icons: number pad, clipboard, quick-edit,
-        // gear. Each keeps a 48dp target where the pill allows and
-        // shrinks gracefully on narrow screens (320dp: ~29dp each —
-        // three pills plus four icons leave no more room).
-        val iconW = minOf(dp(48f), centrePillRect.width() / 4f)
-        val iconsLeft = centrePillRect.centerX() - iconW * 2f
-        numberPadIconRect = RectF(iconsLeft, pillTop, iconsLeft + iconW, pillBottom)
-        clipboardIconRect = RectF(iconsLeft + iconW, pillTop,
-            iconsLeft + iconW * 2f, pillBottom)
-        editIconRect = RectF(iconsLeft + iconW * 2f, pillTop,
-            iconsLeft + iconW * 3f, pillBottom)
-        gearRect = RectF(iconsLeft + iconW * 3f, pillTop,
-            iconsLeft + iconW * 4f, pillBottom)
-        // Candidate cells share the centre pill; each cell keeps at
-        // least ~54dp so it stays tappable and readable on narrow
-        // screens (5 candidates at 320dp were ~18dp wide each).
-        val maxShown = (centrePillRect.width() / dp(54f)).toInt().coerceIn(1, 5)
-        val shown = candidates.take(maxShown)
+        // Toolbar icons live in the centre pill (row 1) so they never
+        // replace the suggestion bar. In the number pad the bar has
+        // no words, so the icons take the bar instead and stay large.
+        val iconHost = if (mode == LayoutMode.NUMBER_PAD) suggestionRect
+            else centrePillRect
+        val iconW = minOf(dp(52f), iconHost.width() / 4f)
+        val iconsLeft = iconHost.centerX() - iconW * 2f
+        numberPadIconRect = RectF(iconsLeft, iconHost.top,
+            iconsLeft + iconW, iconHost.bottom)
+        clipboardIconRect = RectF(iconsLeft + iconW, iconHost.top,
+            iconsLeft + iconW * 2f, iconHost.bottom)
+        editIconRect = RectF(iconsLeft + iconW * 2f, iconHost.top,
+            iconsLeft + iconW * 3f, iconHost.bottom)
+        gearRect = RectF(iconsLeft + iconW * 3f, iconHost.top,
+            iconsLeft + iconW * 4f, iconHost.bottom)
+        // Candidate cells share the full-width suggestion bar; each
+        // cell keeps at least ~64dp (393dp: 5 cells of ~75dp).
+        val shownAll = displayCandidates()
+        val maxShown = (suggestionRect.width() / dp(64f)).toInt()
+            .coerceIn(1, 5)
+        val shown = shownAll.take(maxShown)
         candidateRects = if (shown.isEmpty()) emptyList() else {
-            val cellW = centrePillRect.width() / shown.size
+            val cellW = suggestionRect.width() / shown.size
             shown.mapIndexed { i, text ->
-                text to RectF(centrePillRect.left + i * cellW, pillTop,
-                    centrePillRect.left + (i + 1) * cellW, pillBottom)
+                text to RectF(suggestionRect.left + i * cellW,
+                    suggestionRect.top,
+                    suggestionRect.left + (i + 1) * cellW,
+                    suggestionRect.bottom)
             }
         }
         val result = mutableListOf<PlacedKey>()
@@ -1019,7 +1053,7 @@ class KeyboardView(context: Context) : View(context) {
                 if (numberRowOn && returnIsLetter) 1 else 0
             // Replaced layout used the 6dp letter gap; the pad's own
             // 5dp gap goes into its row height so total height matches.
-            val totalH = replacedRows * keyH + (replacedRows - 1) * dp(6f)
+            val totalH = replacedRows * keyH + (replacedRows - 1) * dp(5f)
             (totalH - (padRows.size - 1) * gap) / padRows.size
         } else keyH
         for (row in padRows) {
@@ -1512,25 +1546,41 @@ class KeyboardView(context: Context) : View(context) {
                 leftPillRect.bottom - dp(9f), paint)
         }
 
-        // Centre pill: voice state, candidates, or idle toolbar icons.
-        drawCard(canvas, centrePillRect, theme.pillBg, radius)
+        // Centre pill (row 1): toolbar icons, always reachable; they
+        // no longer replace the suggestion view. In the pad the icons
+        // move into the suggestion bar, so no centre pill is drawn.
+        if (mode != LayoutMode.NUMBER_PAD) {
+            drawCard(canvas, centrePillRect, theme.pillBg, radius)
+            drawNumberPadIcon(canvas, numberPadIconRect, theme.textSecondary)
+            drawClipboardIcon(canvas, clipboardIconRect,
+                if (panel == Panel.CLIPBOARD) theme.accent
+                else theme.textSecondary)
+            drawPencilIcon(canvas, editIconRect,
+                if (panel == Panel.QUICK_EDIT) theme.accent
+                else theme.textSecondary)
+            drawGearIcon(canvas, gearRect, theme.textSecondary)
+        }
+
+        // Suggestion bar (row 2): dedicated, always visible, distinct
+        // surface. Voice/tooltip messages take the bar briefly.
+        drawCard(canvas, suggestionRect, theme.suggestionBg, dp(14f))
         when {
             tooltipText.isNotEmpty() -> {
                 textPaint.color = theme.text
-                textPaint.textSize = sp(14f)
-                ty = centrePillRect.centerY() -
+                textPaint.textSize = sp(15f)
+                ty = suggestionRect.centerY() -
                     (textPaint.descent() + textPaint.ascent()) / 2f
-                canvas.drawText(tooltipText, centrePillRect.centerX(), ty, textPaint)
+                canvas.drawText(tooltipText, suggestionRect.centerX(),
+                    ty, textPaint)
             }
             voiceListening || voiceText.isNotEmpty() -> {
                 textPaint.color = theme.accent
                 val label = voiceText.ifEmpty { "Listening..." }
-                val avail = centrePillRect.width() - dp(20f)
-                // Shrink before truncating: error messages were cut to
-                // a few characters on narrow screens.
-                var voiceSp = 15f
+                val avail = suggestionRect.width() - dp(24f)
+                var voiceSp = 16f
                 textPaint.textSize = sp(voiceSp)
-                while (voiceSp > 11f && textPaint.measureText(label) > avail) {
+                while (voiceSp > 11f &&
+                    textPaint.measureText(label) > avail) {
                     voiceSp -= 1f
                     textPaint.textSize = sp(voiceSp)
                 }
@@ -1538,18 +1588,31 @@ class KeyboardView(context: Context) : View(context) {
                 val shown = if (count < label.length) {
                     label.substring(0, maxOf(0, count - 1)) + "…"
                 } else label
-                ty = centrePillRect.centerY() -
+                ty = suggestionRect.centerY() -
                     (textPaint.descent() + textPaint.ascent()) / 2f
-                canvas.drawText(shown, centrePillRect.centerX(), ty, textPaint)
+                canvas.drawText(shown, suggestionRect.centerX(), ty,
+                    textPaint)
             }
             candidateRects.isNotEmpty() -> {
                 candidateRects.forEachIndexed { i, (text, rect) ->
-                    textPaint.color = if (i == 0) theme.accent else theme.text
+                    if (i == 0) {
+                        // Main candidate emphasised: filled accent
+                        // chip, white bold text (white on enterBg is
+                        // 4.5:1+ in all twelve themes).
+                        paint.color = theme.enterBg
+                        canvas.drawRoundRect(
+                            RectF(rect.left + dp(4f), rect.top + dp(4f),
+                                rect.right - dp(4f), rect.bottom - dp(4f)),
+                            dp(10f), dp(10f), paint)
+                    }
+                    textPaint.color =
+                        if (i == 0) Color.WHITE else theme.text
                     textPaint.isFakeBoldText = i == 0
-                    var candSp = 17f
+                    var candSp = 18f
                     textPaint.textSize = sp(candSp)
-                    while (candSp > 12.5f &&
-                        textPaint.measureText(displayLabel(text)) > rect.width() - dp(10f)) {
+                    while (candSp > 13f &&
+                        textPaint.measureText(displayLabel(text)) >
+                        rect.width() - dp(12f)) {
                         candSp -= 1f
                         textPaint.textSize = sp(candSp)
                     }
@@ -1557,29 +1620,38 @@ class KeyboardView(context: Context) : View(context) {
                         (textPaint.descent() + textPaint.ascent()) / 2f
                     val shownText = displayLabel(text)
                     val count = textPaint.breakText(
-                        shownText, true, rect.width() - dp(8f), null)
+                        shownText, true, rect.width() - dp(10f), null)
                     val fitted = if (count < shownText.length) {
                         shownText.substring(0, maxOf(0, count - 1)) + "…"
                     } else shownText
                     canvas.drawText(fitted, rect.centerX(), cy, textPaint)
                     if (i > 0) {
                         paint.color = theme.keyFunctionBg
-                        canvas.drawRect(rect.left, rect.top + dp(9f),
-                            rect.left + dp(1f), rect.bottom - dp(9f), paint)
+                        canvas.drawRect(rect.left, rect.top + dp(10f),
+                            rect.left + dp(1f), rect.bottom - dp(10f),
+                            paint)
                     }
                 }
                 textPaint.isFakeBoldText = false
             }
-            else -> {
-                // One outline icon set; accent only when active.
-                drawNumberPadIcon(canvas, numberPadIconRect,
-                    if (mode == LayoutMode.NUMBER_PAD) theme.accent
-                    else theme.textSecondary)
+            mode == LayoutMode.NUMBER_PAD -> {
+                drawNumberPadIcon(canvas, numberPadIconRect, theme.accent)
                 drawClipboardIcon(canvas, clipboardIconRect,
-                    if (panel == Panel.CLIPBOARD) theme.accent else theme.textSecondary)
+                    if (panel == Panel.CLIPBOARD) theme.accent
+                    else theme.textSecondary)
                 drawPencilIcon(canvas, editIconRect,
-                    if (panel == Panel.QUICK_EDIT) theme.accent else theme.textSecondary)
+                    if (panel == Panel.QUICK_EDIT) theme.accent
+                    else theme.textSecondary)
                 drawGearIcon(canvas, gearRect, theme.textSecondary)
+            }
+            else -> {
+                // Password field: bar stays, words do not.
+                textPaint.color = theme.textSecondary
+                textPaint.textSize = sp(14f)
+                ty = suggestionRect.centerY() -
+                    (textPaint.descent() + textPaint.ascent()) / 2f
+                canvas.drawText("Suggestions off", suggestionRect.centerX(),
+                    ty, textPaint)
             }
         }
 
@@ -1812,16 +1884,16 @@ class KeyboardView(context: Context) : View(context) {
                         textPaint.textSize = when {
                             inPad && key.type == KeyType.CHAR -> sp(30f)
                             key.type == KeyType.SYMBOL_TOGGLE ||
-                                key.type == KeyType.SYMBOL_PAGE -> sp(16f)
+                                key.type == KeyType.SYMBOL_PAGE -> sp(17f)
                             key.type == KeyType.EMOJI_TOGGLE -> sp(21f)
-                            else -> sp(20f)
+                            else -> sp(22f)
                         }
                         textPaint.isFakeBoldText = inPad ||
                             key.type == KeyType.SYMBOL_TOGGLE ||
                             key.type == KeyType.SYMBOL_PAGE
                         if (key.type == KeyType.SYMBOL_TOGGLE ||
                             key.type == KeyType.SYMBOL_PAGE) {
-                            var labelSp = 16f
+                            var labelSp = 17f
                             while (labelSp > 11f &&
                                 textPaint.measureText(displayLabel(label)) >
                                 pk.rect.width() - dp(6f)) {
@@ -1843,7 +1915,7 @@ class KeyboardView(context: Context) : View(context) {
             if (key.hint.isNotEmpty() && !shiftOn &&
                 mode != LayoutMode.NUMBER_PAD) {
                 textPaint.color = theme.textSecondary
-                textPaint.textSize = sp(11f)
+                textPaint.textSize = sp(11.5f)
                 textPaint.textAlign = Paint.Align.RIGHT
                 canvas.drawText(displayLabel(key.hint), pk.rect.right - dp(6f),
                     pk.rect.top + dp(15f), textPaint)
@@ -1998,9 +2070,8 @@ class KeyboardView(context: Context) : View(context) {
         enPickRect.contains(x, y) -> enPickRect to "English layout"
         emojiPickRect.contains(x, y) -> emojiPickRect to "Emoji"
         micRect.contains(x, y) -> micRect to "Voice typing"
-        candidateRects.isNotEmpty() ->
-            candidateRects.firstOrNull { it.second.contains(x, y) }
-                ?.let { it.second to "" }
+        candidateRects.any { it.second.contains(x, y) } ->
+            candidateRects.first { it.second.contains(x, y) }.second to ""
         numberPadIconRect.contains(x, y) -> numberPadIconRect to "Number pad"
         clipboardIconRect.contains(x, y) -> clipboardIconRect to "Clipboard"
         editIconRect.contains(x, y) -> editIconRect to "Quick edit"
@@ -2015,10 +2086,9 @@ class KeyboardView(context: Context) : View(context) {
             enPickRect.contains(x, y) -> l.onLayoutPick(false)
             emojiPickRect.contains(x, y) -> toggleEmojiPanel()
             micRect.contains(x, y) -> l.onVoice()
-            candidateRects.isNotEmpty() -> {
-                candidateRects.firstOrNull { it.second.contains(x, y) }
-                    ?.let { l.onCandidateTap(it.first) }
-            }
+            candidateRects.any { it.second.contains(x, y) } ->
+                l.onCandidateTap(
+                    candidateRects.first { it.second.contains(x, y) }.first)
             numberPadIconRect.contains(x, y) -> l.onOpenNumberPad()
             clipboardIconRect.contains(x, y) -> {
                 if (panel == Panel.CLIPBOARD) closePanel() else l.onRequestClipboard()

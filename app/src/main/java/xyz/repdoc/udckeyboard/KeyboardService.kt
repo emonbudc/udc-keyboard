@@ -107,6 +107,8 @@ class KeyboardService : InputMethodService(), KeyboardListener {
             applyTheme(it)
             it.closePanel()
             it.candidates = emptyList()
+            // Password fields: suggestion bar shows no words.
+            it.suggestionsEnabled = !sensitiveField
             it.voiceListening = false
             it.voiceText = ""
             it.refreshFromSettings()
@@ -387,10 +389,10 @@ class KeyboardService : InputMethodService(), KeyboardListener {
     override fun onCandidateTap(text: String) {
         val ic = currentInputConnection ?: return
         if (composing.isEmpty()) {
-            // Next-word candidate tap: commit it plus a space, learn the
-            // pair, then offer the following word.
-            if (lastWord.isBlank()) return
-            learnedDb.recordBigram(lastWord, text)
+            // Starter / next-word candidate tap: commit it plus a
+            // space, learn the pair when there is a previous word,
+            // then offer the following word.
+            if (lastWord.isNotBlank()) learnedDb.recordBigram(lastWord, text)
             ic.commitText("$text ", 1)
             lastWord = text
             showNextWords(text)
