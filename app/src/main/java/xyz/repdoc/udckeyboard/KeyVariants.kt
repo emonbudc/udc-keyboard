@@ -34,8 +34,14 @@ object KeyVariants {
         val extras: List<String> = when {
             // Digits (number row and both symbol pages): other-script
             // digit is the hint/default, then superscript/fraction forms.
-            digitValue(key.label) != null ->
-                digitExtras[digitValue(key.label)] ?: emptyList()
+            digitValue(key.label) != null -> {
+                val base = digitExtras[digitValue(key.label)] ?: emptyList()
+                // Number pad has no decimal key (owner, v0.6.4);
+                // comma lives on 0 long-press there.
+                if (mode == LayoutMode.NUMBER_PAD && digitValue(key.label) == 0) {
+                    base + ","
+                } else base
+            }
             // Latin letters (Avro/English): accented forms after the
             // corner symbol. Uppercase forms while shift is on.
             key.label.length == 1 && key.label[0] in 'a'..'z' -> {

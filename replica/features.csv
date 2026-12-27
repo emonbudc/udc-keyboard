@@ -2,7 +2,7 @@ feature,area,priority,original,clone,notes
 Onboarding enable + set default IME,Setup,must,yes,partial,v0.1.0 slice: enable/default/test field; device test pending
 Bangla phonetic keyboard (Avro-style),Typing,must,yes,partial,v0.1.0 slice via Ridmik Parser BSD-3-Clause; device test pending
 English QWERTY with quick Bangla/English switch,Typing,must,yes,partial,v0.3.0: spacebar swipe cycles enabled layouts Avro/Jatiyo/Probhat/English; device test pending
-National (Jatiyo) layout,Typing,must,yes,partial,"v0.2.0: BDS 1738 keymap (xkb bd + chart cross-check), shift layer, auto vowel forming; device test pending"
+National (Jatiyo) layout,Typing,must,yes,partial,"v0.2.0: BDS 1738 keymap (xkb bd + chart cross-check), shift layer, auto vowel forming; v0.6.4 polish: bold large digits, no hints/decimal/space/layout pill in pad, wide 0 under 8; device test pending"
 Probhat layout,Typing,should,yes,partial,"v0.3.0: xkb bd(probhat)/in(ben_probhat) + KeysLingo chart cross-check, 12/9/9 mobile rows, default off in picker; device test pending"
 Word suggestion while composing,Suggestion,must,yes,partial,"v0.3.0: strip shows parser conversion + learned words + 25k Bangla dictionary (CC BY 4.0, Leipzig via aosp-dictionaries) + own 370-word list, tap commits; device test pending"
 Next word suggestion,Suggestion,should,yes,partial,"v0.4.0: after word+space in phonetic, strip shows user-learned bigrams then bundled bigram pairs for 7543 words (CC BY 4.0, Leipzig via aosp-dictionaries); device test pending"

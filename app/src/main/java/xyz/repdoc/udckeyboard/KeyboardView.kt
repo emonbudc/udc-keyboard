@@ -497,7 +497,13 @@ class KeyboardView(context: Context) : View(context) {
      *   +  1 2 3  ⌫
      *   −  4 5 6  %
      *   ×  7 8 9  =
-     *   ÷  ABC ১২৩ . 0 space enter
+     *   ÷  ABC ১২৩ 0 enter
+     * v0.6.4 UX polish (owner screenshot + corrections): no decimal
+     * key, no space key, no layout shown (অ|En pill hidden); wide
+     * 0 under 8, wide blue enter. Digit and
+     * operator glyphs draw much larger and bold, and corner hints
+     * are not drawn on the pad at all (long-press variants still
+     * work — the hint stays in the key data as the popup default).
      * Operators display − × ÷ but insert ASCII - * / so calculator and
      * amount fields accept them; the glyphs themselves are on long-press
      * (× -> ·, ÷ -> ∶, − -> –, + -> ±). Digits insert in the active
@@ -511,32 +517,34 @@ class KeyboardView(context: Context) : View(context) {
         val latinDigits = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
         val main = if (padBanglaDigits) banglaDigits else latinDigits
         val other = if (padBanglaDigits) latinDigits else banglaDigits
-        fun digit(i: Int, weight: Float = 1.2f) =
+        fun digit(i: Int, weight: Float = 1.3f) =
             Key(main[i], hint = other[i], weight = weight, output = main[i])
-        fun op(label: String, output: String, hint: String) =
-            Key(label, hint = hint, weight = 1.1f, output = output)
+        fun op(label: String, output: String, hint: String, weight: Float = 1.0f) =
+            Key(label, hint = hint, weight = weight, output = output)
         return listOf(
             listOf(
                 op("+", "+", "±"), digit(0), digit(1), digit(2),
-                Key("⌫", type = KeyType.BACKSPACE, weight = 1.1f)
+                Key("⌫", type = KeyType.BACKSPACE, weight = 1.15f)
             ),
             listOf(
                 op("−", "-", "–"), digit(3), digit(4), digit(5),
-                Key("%", hint = "‰", weight = 1.1f, output = "%")
+                Key("%", hint = "‰", weight = 1.15f, output = "%")
             ),
             listOf(
                 op("×", "*", "·"), digit(6), digit(7), digit(8),
-                Key("=", hint = "≠", weight = 1.1f, output = "=")
+                Key("=", hint = "≠", weight = 1.15f, output = "=")
             ),
+            // Owner corrections (v0.6.4): no decimal key and no space
+            // key in the pad; wide 0 under the centre digit column
+            // (under 8, overlapping it), comma on 0 long-press, wide
+            // blue enter. No layout name shown anywhere in the pad.
             listOf(
-                op("÷", "/", "∶"),
-                Key("ABC", type = KeyType.SYMBOL_TOGGLE, weight = 1.1f),
+                op("÷", "/", "∶", weight = 0.8f),
+                Key("ABC", type = KeyType.SYMBOL_TOGGLE, weight = 0.9f),
                 Key(if (padBanglaDigits) "123" else "১২৩",
-                    type = KeyType.PAD_SCRIPT, weight = 1.1f),
-                Key(".", hint = ",", weight = 0.9f, output = "."),
-                digit(9, weight = 1.1f),
-                Key(layoutName(), type = KeyType.SPACE, weight = 1.2f),
-                Key("", type = KeyType.ENTER, weight = 1.1f)
+                    type = KeyType.PAD_SCRIPT, weight = 0.9f),
+                digit(9, weight = 1.8f),
+                Key("", type = KeyType.ENTER, weight = 2.3f)
             )
         )
     }
@@ -927,7 +935,9 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun layoutKeys() {
         val keyH = keyHeight()
-        val gap = dp(6f)
+        // Pad keys are large; slightly tighter gaps than the letter
+        // keyboard so the grid does not look sparse (v0.6.4).
+        val gap = if (mode == LayoutMode.NUMBER_PAD) dp(5f) else dp(6f)
         val sidePad = dp(8f)
         val stripH = stripHeight()
         stripRect = RectF(0f, 0f, width.toFloat(), stripH)
@@ -938,15 +948,26 @@ class KeyboardView(context: Context) : View(context) {
         // toolbar icons were squeezed to ~31dp at 320dp width).
         val leftW = minOf(dp(96f), width * 0.30f)
         val rightW = minOf(dp(96f), width * 0.28f)
-        leftPillRect = RectF(sidePad, pillTop, sidePad + leftW, pillBottom)
         rightPillRect = RectF(width - sidePad - rightW, pillTop,
             width - sidePad, pillBottom)
-        centrePillRect = RectF(leftPillRect.right + gap, pillTop,
-            rightPillRect.left - gap, pillBottom)
-        banglaPickRect = RectF(leftPillRect.left, pillTop,
-            leftPillRect.centerX(), pillBottom)
-        enPickRect = RectF(leftPillRect.centerX(), pillTop,
-            leftPillRect.right, pillBottom)
+        if (mode == LayoutMode.NUMBER_PAD) {
+            // Owner (v0.6.4): no layout shown in the pad — the অ|En
+            // pill is hidden and disabled, centre pill takes its
+            // space; strip icons remain.
+            leftPillRect = RectF()
+            banglaPickRect = RectF()
+            enPickRect = RectF()
+            centrePillRect = RectF(sidePad, pillTop,
+                rightPillRect.left - dp(6f), pillBottom)
+        } else {
+            leftPillRect = RectF(sidePad, pillTop, sidePad + leftW, pillBottom)
+            centrePillRect = RectF(leftPillRect.right + dp(6f), pillTop,
+                rightPillRect.left - dp(6f), pillBottom)
+            banglaPickRect = RectF(leftPillRect.left, pillTop,
+                leftPillRect.centerX(), pillBottom)
+            enPickRect = RectF(leftPillRect.centerX(), pillTop,
+                leftPillRect.right, pillBottom)
+        }
         emojiPickRect = RectF(rightPillRect.left, pillTop,
             rightPillRect.centerX(), pillBottom)
         micRect = RectF(rightPillRect.centerX(), pillTop,
@@ -997,7 +1018,9 @@ class KeyboardView(context: Context) : View(context) {
                 padReturnMode != LayoutMode.SYMBOLS2
             val replacedRows = rowsFor(padReturnMode).size +
                 if (numberRowOn && returnIsLetter) 1 else 0
-            val totalH = replacedRows * keyH + (replacedRows - 1) * gap
+            // Replaced layout used the 6dp letter gap; the pad's own
+            // 5dp gap goes into its row height so total height matches.
+            val totalH = replacedRows * keyH + (replacedRows - 1) * dp(6f)
             (totalH - (padRows.size - 1) * gap) / padRows.size
         } else keyH
         for (row in padRows) {
@@ -1100,25 +1123,112 @@ class KeyboardView(context: Context) : View(context) {
         canvas.drawPath(path, paint)
     }
 
-    /** Clipboard toolbar icon: outline board with a clip on top (drawn, no emoji). */
+    // Strip icons (v0.6.4): one consistent outline set — same ~22dp
+    // optical box, same 1.9dp stroke, same colour; accent only for
+    // the active state. All own drawing, no glyph fonts (the old
+    // ✎/⚙/☺ glyphs rendered in mixed styles and sizes).
+
+    private fun iconStroke(color: Int) {
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = dp(1.9f)
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.strokeJoin = Paint.Join.ROUND
+        paint.color = color
+    }
+
+    /** Number-pad icon: outlined key tile with 123 inside. */
+    private fun drawNumberPadIcon(canvas: Canvas, rect: RectF, color: Int) {
+        val w = dp(25f)
+        val h = dp(18f)
+        iconStroke(color)
+        canvas.drawRoundRect(
+            RectF(rect.centerX() - w / 2f, rect.centerY() - h / 2f,
+                rect.centerX() + w / 2f, rect.centerY() + h / 2f),
+            dp(5f), dp(5f), paint
+        )
+        paint.style = Paint.Style.FILL
+        textPaint.color = color
+        textPaint.textSize = sp(10.5f)
+        textPaint.isFakeBoldText = true
+        val ty = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
+        canvas.drawText("123", rect.centerX(), ty, textPaint)
+        textPaint.isFakeBoldText = false
+    }
+
+    /** Clipboard icon: outline board with a clip on top. */
     private fun drawClipboardIcon(canvas: Canvas, rect: RectF, color: Int) {
-        val w = dp(17f)
-        val h = dp(21f)
+        val w = dp(18f)
+        val h = dp(22f)
         val left = rect.centerX() - w / 2f
         val top = rect.centerY() - h / 2f + dp(2f)
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = dp(1.8f)
-        paint.color = color
+        iconStroke(color)
         canvas.drawRoundRect(RectF(left, top, left + w, top + h), dp(3f), dp(3f), paint)
-        paint.style = Paint.Style.FILL
         canvas.drawRoundRect(
             RectF(rect.centerX() - dp(5f), top - dp(4f), rect.centerX() + dp(5f), top + dp(3f)),
             dp(2f), dp(2f), paint
         )
         // Two text lines on the board.
+        canvas.drawLine(left + dp(4f), top + dp(9f), left + w - dp(4f), top + dp(9f), paint)
+        canvas.drawLine(left + dp(4f), top + dp(14f), left + w - dp(6.5f), top + dp(14f), paint)
+        paint.style = Paint.Style.FILL
+    }
+
+    /** Quick-edit icon: outline pencil, diagonal. */
+    private fun drawPencilIcon(canvas: Canvas, rect: RectF, color: Int) {
+        val cx = rect.centerX()
+        val cy = rect.centerY()
+        iconStroke(color)
+        // Drawn upright in a rotated frame: cap top-right, tip
+        // bottom-left.
+        canvas.save()
+        canvas.translate(cx, cy)
+        canvas.rotate(45f)
+        canvas.drawRect(RectF(dp(-3.4f), dp(-11f), dp(3.4f), dp(5f)), paint)
+        canvas.drawLine(dp(-3.4f), dp(-7f), dp(3.4f), dp(-7f), paint)
+        val tip = Path().apply {
+            moveTo(dp(-3.4f), dp(5f))
+            lineTo(dp(3.4f), dp(5f))
+            lineTo(0f, dp(11f))
+            close()
+        }
+        canvas.drawPath(tip, paint)
+        canvas.restore()
+        paint.style = Paint.Style.FILL
+    }
+
+    /** Settings gear: toothed outline with a centre hole. */
+    private fun drawGearIcon(canvas: Canvas, rect: RectF, color: Int) {
+        val cx = rect.centerX()
+        val cy = rect.centerY()
+        iconStroke(color)
+        for (i in 0 until 8) {
+            val a = i * Math.PI / 4.0
+            val cos = kotlin.math.cos(a).toFloat()
+            val sin = kotlin.math.sin(a).toFloat()
+            canvas.drawLine(
+                cx + cos * dp(7.5f), cy + sin * dp(7.5f),
+                cx + cos * dp(10.5f), cy + sin * dp(10.5f), paint
+            )
+        }
+        canvas.drawCircle(cx, cy, dp(7.5f), paint)
+        canvas.drawCircle(cx, cy, dp(2.8f), paint)
+        paint.style = Paint.Style.FILL
+    }
+
+    /** Emoji icon: outline face with eyes and smile. */
+    private fun drawEmojiIcon(canvas: Canvas, rect: RectF, color: Int) {
+        val cx = rect.centerX()
+        val cy = rect.centerY()
+        iconStroke(color)
+        canvas.drawCircle(cx, cy, dp(10.5f), paint)
+        canvas.drawArc(
+            RectF(cx - dp(5.5f), cy - dp(3f), cx + dp(5.5f), cy + dp(6f)),
+            25f, 130f, false, paint
+        )
+        paint.style = Paint.Style.FILL
         paint.color = color
-        canvas.drawRect(left + dp(3.5f), top + dp(8f), left + w - dp(3.5f), top + dp(9.6f), paint)
-        canvas.drawRect(left + dp(3.5f), top + dp(13f), left + w - dp(6f), top + dp(14.6f), paint)
+        canvas.drawCircle(cx - dp(3.8f), cy - dp(3f), dp(1.4f), paint)
+        canvas.drawCircle(cx + dp(3.8f), cy - dp(3f), dp(1.4f), paint)
     }
 
     /** Soft shadow + rounded rect, the v0.6.0 key/pill shape. */
@@ -1275,14 +1385,14 @@ class KeyboardView(context: Context) : View(context) {
     private fun drawBackspaceIcon(canvas: Canvas, rect: RectF, color: Int) {
         val cx = rect.centerX()
         val cy = rect.centerY()
-        val w = dp(15f)
-        val h = dp(11f)
+        val w = dp(13.5f)
+        val h = dp(10f)
         val path = Path().apply {
             moveTo(cx - w, cy)
-            lineTo(cx - w + dp(7f), cy - h)
+            lineTo(cx - w + dp(6.5f), cy - h)
             lineTo(cx + w, cy - h)
             lineTo(cx + w, cy + h)
-            lineTo(cx - w + dp(7f), cy + h)
+            lineTo(cx - w + dp(6.5f), cy + h)
             close()
         }
         paint.style = Paint.Style.STROKE
@@ -1291,8 +1401,8 @@ class KeyboardView(context: Context) : View(context) {
         paint.strokeCap = Paint.Cap.ROUND
         paint.color = color
         canvas.drawPath(path, paint)
-        val x = cx + dp(4f)
-        val r = dp(4.5f)
+        val x = cx + dp(3.5f)
+        val r = dp(4f)
         canvas.drawLine(x - r, cy - r, x + r, cy + r, paint)
         canvas.drawLine(x + r, cy - r, x - r, cy + r, paint)
         paint.style = Paint.Style.FILL
@@ -1327,14 +1437,12 @@ class KeyboardView(context: Context) : View(context) {
             postInvalidateDelayed(80)
         }
         val color = if (voiceListening) theme.accent else theme.textSecondary
-        paint.color = color
+        // Outline capsule, same stroke as the rest of the strip set.
+        iconStroke(color)
         canvas.drawRoundRect(
             RectF(cx - dp(4.5f), cy - dp(11f), cx + dp(4.5f), cy + dp(3f)),
             dp(4.5f), dp(4.5f), paint
         )
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = dp(2f)
-        paint.strokeCap = Paint.Cap.ROUND
         canvas.drawArc(
             RectF(cx - dp(8f), cy - dp(6f), cx + dp(8f), cy + dp(8f)),
             0f, 180f, false, paint
@@ -1369,37 +1477,41 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     private fun drawStrip(canvas: Canvas) {
-        val radius = (leftPillRect.height() / 2f)
-        // Left pill: অ | En, active side highlighted.
-        drawCard(canvas, leftPillRect, theme.pillBg, radius)
-        val banglaActive = baseMode() != LayoutMode.ENGLISH
-        val activeRect = if (banglaActive) banglaPickRect else enPickRect
-        // UX audit: active side is a filled enter-colour pill with white
-        // text (accent text on the old translucent highlight was only
-        // 3.2-3.7:1 in every theme; white on enterBg is 5.3:1+).
-        paint.color = theme.enterBg
-        canvas.drawRoundRect(
-            RectF(activeRect.left + dp(3f), activeRect.top + dp(3f),
-                activeRect.right - dp(3f), activeRect.bottom - dp(3f)),
-            radius - dp(3f), radius - dp(3f), paint
-        )
-        textPaint.textSize = sp(17f)
-        textPaint.isFakeBoldText = true
-        var ty = banglaPickRect.centerY() -
-            (textPaint.descent() + textPaint.ascent()) / 2f
-        // A layout turned off in settings is dimmed, not just unselected.
-        textPaint.alpha = if (banglaEnabled || banglaActive) 255 else 90
-        textPaint.color = if (banglaActive) Color.WHITE else theme.textSecondary
-        canvas.drawText("অ", banglaPickRect.centerX(), ty, textPaint)
-        textPaint.alpha = if (englishEnabled || !banglaActive) 255 else 90
-        textPaint.color = if (!banglaActive) Color.WHITE else theme.textSecondary
-        canvas.drawText("En", enPickRect.centerX(), ty, textPaint)
-        textPaint.alpha = 255
-        textPaint.isFakeBoldText = false
-        paint.color = theme.keyFunctionBg
-        canvas.drawRect(leftPillRect.centerX() - dp(0.5f),
-            leftPillRect.top + dp(9f), leftPillRect.centerX() + dp(0.5f),
-            leftPillRect.bottom - dp(9f), paint)
+        val radius = (centrePillRect.height() / 2f)
+        // Left pill: অ | En (hidden in the number pad, owner v0.6.4).
+        var ty = 0f
+        if (mode != LayoutMode.NUMBER_PAD) {
+            // Left pill: অ | En, active side highlighted.
+            drawCard(canvas, leftPillRect, theme.pillBg, radius)
+            val banglaActive = baseMode() != LayoutMode.ENGLISH
+            val activeRect = if (banglaActive) banglaPickRect else enPickRect
+            // UX audit: active side is a filled enter-colour pill with white
+            // text (accent text on the old translucent highlight was only
+            // 3.2-3.7:1 in every theme; white on enterBg is 5.3:1+).
+            paint.color = theme.enterBg
+            canvas.drawRoundRect(
+                RectF(activeRect.left + dp(3f), activeRect.top + dp(3f),
+                    activeRect.right - dp(3f), activeRect.bottom - dp(3f)),
+                radius - dp(3f), radius - dp(3f), paint
+            )
+            textPaint.textSize = sp(17f)
+            textPaint.isFakeBoldText = true
+            ty = banglaPickRect.centerY() -
+                (textPaint.descent() + textPaint.ascent()) / 2f
+            // A layout turned off in settings is dimmed, not just unselected.
+            textPaint.alpha = if (banglaEnabled || banglaActive) 255 else 90
+            textPaint.color = if (banglaActive) Color.WHITE else theme.textSecondary
+            canvas.drawText("অ", banglaPickRect.centerX(), ty, textPaint)
+            textPaint.alpha = if (englishEnabled || !banglaActive) 255 else 90
+            textPaint.color = if (!banglaActive) Color.WHITE else theme.textSecondary
+            canvas.drawText("En", enPickRect.centerX(), ty, textPaint)
+            textPaint.alpha = 255
+            textPaint.isFakeBoldText = false
+            paint.color = theme.keyFunctionBg
+            canvas.drawRect(leftPillRect.centerX() - dp(0.5f),
+                leftPillRect.top + dp(9f), leftPillRect.centerX() + dp(0.5f),
+                leftPillRect.bottom - dp(9f), paint)
+        }
 
         // Centre pill: voice state, candidates, or idle toolbar icons.
         drawCard(canvas, centrePillRect, theme.pillBg, radius)
@@ -1460,35 +1572,21 @@ class KeyboardView(context: Context) : View(context) {
                 textPaint.isFakeBoldText = false
             }
             else -> {
-                textPaint.color =
+                // One outline icon set; accent only when active.
+                drawNumberPadIcon(canvas, numberPadIconRect,
                     if (mode == LayoutMode.NUMBER_PAD) theme.accent
-                    else theme.textSecondary
-                textPaint.textSize = sp(13f)
-                textPaint.isFakeBoldText = true
-                ty = numberPadIconRect.centerY() -
-                    (textPaint.descent() + textPaint.ascent()) / 2f
-                canvas.drawText("123", numberPadIconRect.centerX(), ty, textPaint)
-                textPaint.isFakeBoldText = false
+                    else theme.textSecondary)
                 drawClipboardIcon(canvas, clipboardIconRect,
                     if (panel == Panel.CLIPBOARD) theme.accent else theme.textSecondary)
-                ty = editIconRect.centerY() -
-                    (textPaint.descent() + textPaint.ascent()) / 2f
-                textPaint.color =
-                    if (panel == Panel.QUICK_EDIT) theme.accent else theme.textSecondary
-                textPaint.textSize = sp(20f)
-                canvas.drawText("✎", editIconRect.centerX(), ty, textPaint)
-                textPaint.color = theme.textSecondary
-                canvas.drawText("⚙", gearRect.centerX(), ty, textPaint)
+                drawPencilIcon(canvas, editIconRect,
+                    if (panel == Panel.QUICK_EDIT) theme.accent else theme.textSecondary)
+                drawGearIcon(canvas, gearRect, theme.textSecondary)
             }
         }
 
         // Right pill: emoji + mic.
         drawCard(canvas, rightPillRect, theme.pillBg, radius)
-        textPaint.color = theme.textSecondary
-        textPaint.textSize = sp(21f)
-        ty = emojiPickRect.centerY() -
-            (textPaint.descent() + textPaint.ascent()) / 2f
-        canvas.drawText("☺︎", emojiPickRect.centerX(), ty, textPaint)
+        drawEmojiIcon(canvas, emojiPickRect, theme.textSecondary)
         drawMicIcon(canvas, micRect)
     }
 
@@ -1667,15 +1765,15 @@ class KeyboardView(context: Context) : View(context) {
                     paint.strokeJoin = Paint.Join.ROUND
                     paint.color = Color.WHITE
                     val path = Path().apply {
-                        moveTo(cx + dp(11f), cy - dp(9f))
-                        lineTo(cx + dp(11f), cy + dp(5f))
-                        lineTo(cx - dp(10f), cy + dp(5f))
+                        moveTo(cx + dp(9f), cy - dp(7.5f))
+                        lineTo(cx + dp(9f), cy + dp(4f))
+                        lineTo(cx - dp(8f), cy + dp(4f))
                     }
                     canvas.drawPath(path, paint)
                     val head = Path().apply {
-                        moveTo(cx - dp(3f), cy - dp(2f))
-                        lineTo(cx - dp(11f), cy + dp(5f))
-                        lineTo(cx - dp(3f), cy + dp(12f))
+                        moveTo(cx - dp(2f), cy - dp(2f))
+                        lineTo(cx - dp(9f), cy + dp(4f))
+                        lineTo(cx - dp(2f), cy + dp(10f))
                     }
                     canvas.drawPath(head, paint)
                     paint.style = Paint.Style.FILL
@@ -1709,16 +1807,24 @@ class KeyboardView(context: Context) : View(context) {
                             pk.rect.height() * 0.42f, theme.text)
                     } else {
                         textPaint.color = theme.text
-                        textPaint.textSize = when (key.type) {
-                            KeyType.SYMBOL_TOGGLE, KeyType.SYMBOL_PAGE,
-                            KeyType.PAD_SCRIPT -> sp(16f)
-                            KeyType.EMOJI_TOGGLE -> sp(21f)
+                        // Pad glyphs much larger and bold (v0.6.4:
+                        // Bangla digits were thin/small, ৪ read as 8).
+                        val inPad = mode == LayoutMode.NUMBER_PAD
+                        textPaint.textSize = when {
+                            inPad && key.type == KeyType.CHAR -> sp(30f)
+                            key.type == KeyType.SYMBOL_TOGGLE ||
+                                key.type == KeyType.SYMBOL_PAGE ||
+                                key.type == KeyType.PAD_SCRIPT -> sp(16f)
+                            key.type == KeyType.EMOJI_TOGGLE -> sp(21f)
                             else -> sp(20f)
                         }
-                        textPaint.isFakeBoldText = key.type == KeyType.SYMBOL_TOGGLE ||
+                        textPaint.isFakeBoldText = inPad ||
+                            key.type == KeyType.SYMBOL_TOGGLE ||
                             key.type == KeyType.SYMBOL_PAGE ||
                             key.type == KeyType.PAD_SCRIPT
-                        if (textPaint.isFakeBoldText) {
+                        if (key.type == KeyType.SYMBOL_TOGGLE ||
+                            key.type == KeyType.SYMBOL_PAGE ||
+                            key.type == KeyType.PAD_SCRIPT) {
                             var labelSp = 16f
                             while (labelSp > 11f &&
                                 textPaint.measureText(displayLabel(label)) >
@@ -1736,7 +1842,10 @@ class KeyboardView(context: Context) : View(context) {
                 }
             }
 
-            if (key.hint.isNotEmpty() && !shiftOn) {
+            // No corner hints on the pad (v0.6.4) — hint data stays
+            // as the long-press popup default, just not drawn.
+            if (key.hint.isNotEmpty() && !shiftOn &&
+                mode != LayoutMode.NUMBER_PAD) {
                 textPaint.color = theme.textSecondary
                 textPaint.textSize = sp(11f)
                 textPaint.textAlign = Paint.Align.RIGHT

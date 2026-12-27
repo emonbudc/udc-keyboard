@@ -883,6 +883,15 @@ class MainActivity : Activity() {
             addView(body)
         }
         val root = FrameLayout(this)
+        // Top inset (v0.6.4, owner screenshot): header title was
+        // clipped under the status bar on edge-to-edge devices.
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            body.setPadding(
+                dp(16), dp(20) + insets.systemWindowInsetTop,
+                dp(16), dp(120) + insets.systemWindowInsetBottom
+            )
+            insets
+        }
         root.addView(BackgroundView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
