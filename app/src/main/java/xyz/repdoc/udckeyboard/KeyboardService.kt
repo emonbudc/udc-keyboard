@@ -298,7 +298,12 @@ class KeyboardService : InputMethodService(), KeyboardListener {
     private fun candidate(): String {
         if (composing.isEmpty()) return ""
         val roman = composing.toString()
-        return romanOverrides[roman.lowercase()] ?: parser.toBangla(roman)
+        val lower = roman.lowercase()
+        // Owner corrections first, then the English-loanword
+        // transliteration map (app/App/APP -> অ্যাপ), then parser.
+        return romanOverrides[lower]
+            ?: Loanwords.lookup(lower)
+            ?: parser.toBangla(roman)
     }
 
     private fun refreshCandidates() {
@@ -313,6 +318,9 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         val list = mutableListOf<String>()
         if (showTyped) list.add(roman)
         list.add(converted)
+        // Loanword completions while typing (appl -> অ্যাপ্লাই,
+        // অ্যাপ্লিকেশন) right after the converted form.
+        list.addAll(Loanwords.prefixMatches(roman.lowercase()))
         list.addAll(learnedDb.matchesForPrefix(roman))
         list.addAll(DictionaryWords.matchesForPrefix(converted))
         list.addAll(CommonWords.matchesForPrefix(converted))
