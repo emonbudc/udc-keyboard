@@ -1705,25 +1705,6 @@ class KeyboardView(context: Context) : View(context) {
         paint.style = Paint.Style.FILL
     }
 
-    /** Small keyboard glyph on the spacebar, outline set. */
-    private fun drawKeyboardGlyph(canvas: Canvas, cx: Float, cy: Float) {
-        val w = dp(23f)
-        val h = dp(16f)
-        iconStroke(theme.accent)
-        canvas.drawRoundRect(
-            RectF(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f),
-            dp(4f), dp(4f), paint
-        )
-        paint.style = Paint.Style.FILL
-        paint.color = theme.accent
-        for (row in 0..1) for (col in 0..3) {
-            canvas.drawCircle(
-                cx - dp(6.6f) + col * dp(4.4f),
-                cy - dp(3f) + row * dp(5.5f), dp(1.25f), paint
-            )
-        }
-    }
-
     private fun drawPressedOverlay(canvas: Canvas) {
         val rect = pressedRect ?: return
         paint.color = Color.argb(46, Color.red(theme.accent),
@@ -2348,23 +2329,19 @@ class KeyboardView(context: Context) : View(context) {
                     }
                 }
                 KeyType.SPACE -> {
-                    // Small blue keyboard icon + layout name (mockup says
-                    // "UDC Keyboard"; the layout name is kept so the user
-                    // always knows which layout is active).
+                    // Owner v0.7.0: no keyboard glyph on the spacebar —
+                    // layout name only, centred, faded (theme text at
+                    // 55% alpha) so it reads as a quiet label, not a
+                    // key legend. Cursor mode keeps full accent.
                     val label = if (cursorMode) "◀ cursor ▶" else layoutName()
                     textPaint.color =
-                        if (cursorMode) theme.accent else theme.textSecondary
+                        if (cursorMode) theme.accent else theme.text
+                    textPaint.alpha = if (cursorMode) 255 else 140
                     textPaint.textSize = sp(15f)
-                    val textW = textPaint.measureText(label)
-                    // Narrow spacebar (number-pad bottom row): label
-                    // only, the glyph would overflow into neighbours.
-                    val showGlyph = !cursorMode && pk.rect.width() > dp(90f)
-                    val iconCx = pk.rect.centerX() - textW / 2f - dp(18f)
-                    if (showGlyph) drawKeyboardGlyph(canvas, iconCx, pk.rect.centerY())
                     val ty = pk.rect.centerY() -
                         (textPaint.descent() + textPaint.ascent()) / 2f
-                    canvas.drawText(label,
-                        pk.rect.centerX() + if (showGlyph) dp(12f) else 0f, ty, textPaint)
+                    canvas.drawText(label, pk.rect.centerX(), ty, textPaint)
+                    textPaint.alpha = 255
                 }
                 else -> {
                     val label = keyLabel(key)
