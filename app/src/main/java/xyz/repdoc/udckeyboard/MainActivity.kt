@@ -16,6 +16,9 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.text.InputType
@@ -28,6 +31,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Spinner
@@ -852,7 +856,20 @@ class MainActivity : Activity() {
         })
         val translateStatus = subText("Checking language pack…")
         advancedBox.addView(translateStatus)
+        // v0.7.3: honest download progress. ML Kit on Android
+        // reports no percentage, so indeterminate bar + elapsed.
+        val translateProgress = ProgressBar(
+            this, null, android.R.attr.progressBarStyleHorizontal
+        ).apply {
+            isIndeterminate = true
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(6)
+            ).apply { topMargin = dp(8) }
+        }
+        advancedBox.addView(translateProgress)
         val translateEngine = TranslateEngine()
+        val progressHandler = Handler(Looper.getMainLooper())
         lateinit var refreshTranslate: () -> Unit
         val translateButton = actionButton("Download language pack") {
             translateStatus.text = "Working…"
@@ -860,7 +877,22 @@ class MainActivity : Activity() {
                 if (downloaded) {
                     translateEngine.deletePack { refreshTranslate() }
                 } else {
+                    val startedAt = SystemClock.elapsedRealtime()
+                    translateProgress.visibility = View.VISIBLE
+                    val ticker = object : Runnable {
+                        override fun run() {
+                            val sec = (SystemClock.elapsedRealtime() -
+                                startedAt) / 1000L
+                            translateStatus.text =
+                                "Downloading language pack (~30 MB)… " +
+                                    sec + "s"
+                            progressHandler.postDelayed(this, 500L)
+                        }
+                    }
+                    ticker.run()
                     translateEngine.downloadPack { ok ->
+                        progressHandler.removeCallbacks(ticker)
+                        translateProgress.visibility = View.GONE
                         if (!ok) {
                             translateStatus.text =
                                 "Download failed — check internet and try again."

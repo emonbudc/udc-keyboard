@@ -12,6 +12,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.view.MotionEvent
@@ -243,6 +244,13 @@ class KeyboardView(context: Context) : View(context) {
     /** True when the preview holds a real translation (Insert/Copy live). */
     var translateHasResult: Boolean = false
         set(value) { field = value; invalidate() }
+    /**
+     * Elapsed-realtime start of the pack download (v0.7.3). ML Kit
+     * on Android exposes no byte/percentage progress and no cancel,
+     * so the UI shows an honest indeterminate bar + elapsed seconds,
+     * never a fake percentage.
+     */
+    var translateDownloadStartedAt: Long = 0L
     /**
      * Undo chip in the suggestion bar (v0.7.1): shown ~6s after a
      * one-click translate replace; tap restores the original text.
@@ -2167,18 +2175,58 @@ class KeyboardView(context: Context) : View(context) {
         // Preview line.
         val previewCy = translatePreviewRect.centerY()
         when (translateStatus) {
-            TranslateStatus.PASSWORD, TranslateStatus.CHECKING,
-            TranslateStatus.DOWNLOADING -> {
+            TranslateStatus.PASSWORD, TranslateStatus.CHECKING -> {
                 textPaint.color = theme.textSecondary
                 textPaint.textSize = sp(14f)
-                val msg = when (translateStatus) {
-                    TranslateStatus.PASSWORD ->
-                        "Translate off in password fields"
-                    TranslateStatus.CHECKING -> "Checking language pack…"
-                    else -> "Downloading language pack (~30 MB)…"
+                val msg = if (translateStatus == TranslateStatus.PASSWORD) {
+                    "Translate off in password fields"
+                } else {
+                    "Checking language pack…"
                 }
                 ty = previewCy - (textPaint.descent() + textPaint.ascent()) / 2f
                 canvas.drawText(msg, translatePreviewRect.centerX(), ty, textPaint)
+            }
+            TranslateStatus.DOWNLOADING -> {
+                // Owner v0.7.3: show download progress. ML Kit gives
+                // no real percentage on Android, so: animated
+                // indeterminate bar + elapsed seconds, no fake %.
+                val now = SystemClock.elapsedRealtime()
+                val elapsedSec = if (translateDownloadStartedAt > 0L) {
+                    ((now - translateDownloadStartedAt) / 1000L)
+                        .coerceAtLeast(0L)
+                } else 0L
+                textPaint.color = theme.textSecondary
+                textPaint.textSize = sp(14f)
+                val msg = "Downloading language pack (~30 MB)… " +
+                    elapsedSec + "s"
+                val labelCy = translatePreviewRect.top +
+                    translatePreviewRect.height() * 0.34f
+                ty = labelCy - (textPaint.descent() + textPaint.ascent()) / 2f
+                canvas.drawText(msg, translatePreviewRect.centerX(), ty, textPaint)
+                // Indeterminate bar: track + sliding segment.
+                val barL = translatePreviewRect.left + dp(16f)
+                val barR = translatePreviewRect.right - dp(16f)
+                val barH = dp(5f)
+                val barT = translatePreviewRect.top +
+                    translatePreviewRect.height() * 0.62f
+                val barRect = RectF(barL, barT, barR, barT + barH)
+                paint.color = theme.pillBg
+                canvas.drawRoundRect(barRect, barH / 2f, barH / 2f, paint)
+                val trackW = barR - barL
+                val segW = trackW * 0.32f
+                // 1.4s cycle, segment slides left -> right, wraps.
+                val phase = (now % 1400L) / 1400f
+                val segL = barL - segW + phase * (trackW + segW)
+                canvas.save()
+                canvas.clipRect(barRect)
+                paint.color = theme.enterBg
+                canvas.drawRoundRect(
+                    RectF(segL, barT, segL + segW, barT + barH),
+                    barH / 2f, barH / 2f, paint
+                )
+                canvas.restore()
+                // Keep animating while downloading.
+                postInvalidateOnAnimation()
             }
             TranslateStatus.MISSING, TranslateStatus.FAILED -> {
                 // The whole preview line is the download button.

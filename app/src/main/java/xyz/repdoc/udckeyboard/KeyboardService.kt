@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.SystemClock
 import android.os.Handler
 import android.os.Looper
 import android.speech.RecognitionListener
@@ -921,6 +922,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
     override fun onTranslateDownload() {
         val view = keyboardView ?: return
         if (sensitiveField) return
+        view.translateDownloadStartedAt = SystemClock.elapsedRealtime()
         view.translateStatus = TranslateStatus.DOWNLOADING
         view.translateHasResult = false
         translateEngine.downloadPack { ok ->
