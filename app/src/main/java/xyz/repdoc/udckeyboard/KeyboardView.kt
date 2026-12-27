@@ -2283,6 +2283,18 @@ class KeyboardView(context: Context) : View(context) {
                     drawShiftIcon(canvas, pk.rect, color,
                         shiftState == ShiftState.CAPS_LOCK)
                     if (shiftState == ShiftState.CAPS_LOCK) {
+                        // Owner v0.7.0: green LED dot in the shift
+                        // key's top corner, caps lock only (one-shot
+                        // keeps its accent look, no dot; off = no
+                        // dot). White ring keeps it visible on the
+                        // green enter-coloured caps key of green
+                        // themes (Mint/Green/Neon).
+                        val dotCx = pk.rect.right - dp(9f)
+                        val dotCy = pk.rect.top + dp(9f)
+                        paint.color = Color.WHITE
+                        canvas.drawCircle(dotCx, dotCy, dp(4.6f), paint)
+                        paint.color = Color.parseColor("#16A34A")
+                        canvas.drawCircle(dotCx, dotCy, dp(3.4f), paint)
                         paint.color = Color.WHITE
                         val barW = dp(14f)
                         canvas.drawRoundRect(
