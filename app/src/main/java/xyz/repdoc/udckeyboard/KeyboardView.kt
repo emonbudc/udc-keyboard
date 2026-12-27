@@ -729,14 +729,22 @@ class KeyboardView(context: Context) : View(context) {
 
     private val emojiTabH: Float get() = dp(52f)
     private val emojiBottomH: Float get() = dp(52f)
-    // UX audit: cells at least ~48dp wide (was ~40dp at 320dp width).
+    // Square cells (owner video 2026-12-28: grid looked stretched
+    // tall/narrow with overlapping rows). Root cause: cell width came
+    // from the panel width (floor(width/48dp) columns) while cell
+    // height was a fixed 48dp portrait / 40dp landscape, so cells
+    // were never square, and the emoji glyph was a fixed 26sp
+    // unrelated to the cell — at some widths/font scales the glyph
+    // was wider than its cell and columns looked squeezed/overlapping.
+    // Now: ~44dp target columns (320dp:7, 360dp:8, 393/412dp:9,
+    // 800dp:18, 1280dp:24 capped), cell height = cell width exactly,
+    // and the glyph size is a fraction of the cell (see draw), so
+    // emoji stay centred, undistorted and inside their cell.
     // 6dp side padding so edge emoji are not flush with the screen.
     private fun emojiCols(): Int =
-        ((width - dp(12f)) / dp(48f)).toInt().coerceIn(5, 16)
+        Math.round((width - dp(12f)) / dp(44f)).coerceIn(5, 24)
     private fun emojiCellW(): Float = (width - dp(12f)) / emojiCols()
-    private fun emojiCellH(): Float =
-        dp(if (resources.configuration.orientation ==
-            android.content.res.Configuration.ORIENTATION_LANDSCAPE) 40f else 48f)
+    private fun emojiCellH(): Float = emojiCellW()
 
     private fun emojiMaxScroll(): Float {
         val rows = (emojiList().size + emojiCols() - 1) / emojiCols()
@@ -849,8 +857,11 @@ class KeyboardView(context: Context) : View(context) {
                                 left + cellW - dp(3f), top + cellH - dp(3f)),
                             dp(8f), dp(8f), paint)
                     }
+                    // Glyph sized from the cell, not fixed sp, so it
+                    // can never overflow/overlap neighbouring cells.
+                    textPaint.textScaleX = 1f
                     textPaint.textSize =
-                        sp(if (idx == pressedEmojiIdx) 28f else 26f)
+                        cellW * if (idx == pressedEmojiIdx) 0.60f else 0.55f
                     val ty = top + cellH / 2f -
                         (textPaint.descent() + textPaint.ascent()) / 2f
                     canvas.drawText(list[idx], cx, ty, textPaint)
@@ -891,7 +902,9 @@ class KeyboardView(context: Context) : View(context) {
                             left + cell * (i + 1) - dp(3f), top + cell - dp(3f)),
                         dp(8f), dp(8f), paint)
                 }
-                textPaint.textSize = sp(if (i == pressedVariantIdx) 28f else 26f)
+                textPaint.textScaleX = 1f
+                textPaint.textSize =
+                    cell * if (i == pressedVariantIdx) 0.60f else 0.55f
                 val ty = top + cell / 2f -
                     (textPaint.descent() + textPaint.ascent()) / 2f
                 canvas.drawText(emoji, cx, ty, textPaint)
