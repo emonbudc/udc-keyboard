@@ -11,13 +11,37 @@ android {
         applicationId = "xyz.repdoc.udckeyboard"
         minSdk = 24
         targetSdk = 34
-        versionCode = 19
-        versionName = "0.7.3"
+        versionCode = 20
+        versionName = "0.7.4"
+    }
+
+    // Release signing (owner decision 2026-12-28): own keystore in the
+    // owner's name, stored only as GitHub Secrets. Env vars are set by
+    // the Actions release job; without them release stays unsigned and
+    // debug builds are unaffected. Never commit a keystore or password.
+    signingConfigs {
+        create("release") {
+            val keystorePath = System.getenv("UDC_KEYSTORE_FILE")
+            if (!keystorePath.isNullOrBlank()) {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("UDC_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("UDC_KEY_ALIAS") ?: "udckeyboard"
+                keyPassword = System.getenv("UDC_KEYSTORE_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            if (!System.getenv("UDC_KEYSTORE_FILE").isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
