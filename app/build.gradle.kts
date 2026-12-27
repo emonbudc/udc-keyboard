@@ -11,8 +11,8 @@ android {
         applicationId = "xyz.repdoc.udckeyboard"
         minSdk = 24
         targetSdk = 34
-        versionCode = 15
-        versionName = "0.6.6"
+        versionCode = 16
+        versionName = "0.7.0"
     }
 
     buildTypes {
@@ -43,4 +43,11 @@ tasks.withType<JavaCompile>().configureEach {
 }
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
     exclude("net/hasnath/ridmikparser/test/**")
+}
+
+dependencies {
+    // Real-time translation (v0.7.0): Google ML Kit on-device
+    // Translation, Bengali <-> English. Version verified against
+    // Google's ML Kit Android docs (2026-12-27).
+    implementation("com.google.mlkit:translate:17.0.3")
 }

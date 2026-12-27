@@ -834,10 +834,62 @@ class MainActivity : Activity() {
             "Tap the mic in the keyboard's top bar to dictate — Bangla " +
                 "in Bangla layouts, English in the English layout. The " +
                 "phone's speech engine does the recognition and may work " +
-                "online depending on the engine; UDC Keyboard itself has " +
-                "no internet permission. Microphone permission is asked " +
+                "online depending on the engine. Microphone permission is asked " +
                 "the first time you tap the mic.", 12.5f
         ).apply { setPadding(0, dp(8), 0, 0) })
+
+        // Real-time translate pack (v0.7.0): status + download/delete.
+        advancedBox.addView(divider())
+        advancedBox.addView(subText("Real-time translate", 13.5f).apply {
+            setTextColor(navy)
+            setPadding(0, 0, 0, dp(6))
+        })
+        val translateStatus = subText("Checking language pack…")
+        advancedBox.addView(translateStatus)
+        val translateEngine = TranslateEngine()
+        lateinit var refreshTranslate: () -> Unit
+        val translateButton = actionButton("Download language pack") {
+            translateStatus.text = "Working…"
+            translateEngine.checkPackDownloaded { downloaded ->
+                if (downloaded) {
+                    translateEngine.deletePack { refreshTranslate() }
+                } else {
+                    translateEngine.downloadPack { ok ->
+                        if (!ok) {
+                            translateStatus.text =
+                                "Download failed — check internet and try again."
+                        }
+                        refreshTranslate()
+                    }
+                }
+            }
+        }
+        refreshTranslate = {
+            translateEngine.checkPackDownloaded { downloaded ->
+                if (downloaded) {
+                    translateStatus.text =
+                        "Bengali language pack is downloaded. " +
+                            "Translation runs on this phone, offline."
+                    translateButton.text = "Delete language pack"
+                } else {
+                    translateStatus.text =
+                        "Bengali language pack is not downloaded yet " +
+                            "(about 30 MB, Wi-Fi recommended). Open the " +
+                            "gear panel in the keyboard and tap Translate, " +
+                            "or download it here."
+                    translateButton.text = "Download language pack"
+                }
+            }
+        }
+        advancedBox.addView(translateButton)
+        advancedBox.addView(subText(
+            "Internet is used only to download the language pack. " +
+                "After that, Bangla ⇄ English translation runs on the " +
+                "phone and your typed text is not sent anywhere. " +
+                "Google ML Kit may contact Google for model updates " +
+                "and sends performance metrics, per its terms.", 12.5f
+        ).apply { setPadding(0, dp(8), 0, 0) })
+        refreshTranslate()
 
         advancedCard.addView(advancedBox)
         body.addView(advancedCard)
@@ -859,12 +911,14 @@ class MainActivity : Activity() {
         }
         aboutCard.addView(aboutHeader)
         aboutBox.addView(subText(
-            "UDC Keyboard v0.6.1 — typing is offline. Permissions: " +
-                "vibration for keypress feedback, and microphone only " +
+            "UDC Keyboard v0.7.0 — typing is offline. Permissions: " +
+                "vibration for keypress feedback, microphone only " +
                 "while you dictate with the mic button (recognition is " +
                 "done by the phone's speech engine, which may work " +
-                "online). Your typing, clipboard history and recent " +
-                "emoji never leave the phone through this app."
+                "online), and internet only to download the translate " +
+                "language pack (translation then runs on the phone). " +
+                "Your typing, clipboard history and recent emoji never " +
+                "leave the phone through this app."
         ).apply { setPadding(0, dp(10), 0, dp(6)) })
         aboutBox.addView(titleText("Credits", 15f).apply {
             setPadding(0, dp(6), 0, dp(4))
@@ -890,6 +944,14 @@ class MainActivity : Activity() {
                 "as published in xkeyboard-config.",
             "Probhat layout — key positions follow the standard Probhat layout " +
                 "as published in xkeyboard-config (bd probhat variant).",
+            "Real-time translation — Google ML Kit on-device Translation " +
+                "(Bengali ⇄ English). Translations are powered by Google; " +
+                "Google disclaims all warranties related to the " +
+                "translations, express or implied, including accuracy. " +
+                "ML Kit runs on-device and does not send your text to " +
+                "Google; it may contact Google for model updates and " +
+                "sends performance/utilisation metrics per the ML Kit " +
+                "Terms of Service (developers.google.com/ml-kit/terms).",
             "Emoji — standard Unicode emoji characters, grouped into " +
                 "categories by UDC Keyboard and rendered by the phone's " +
                 "system emoji font. No emoji images are bundled.",

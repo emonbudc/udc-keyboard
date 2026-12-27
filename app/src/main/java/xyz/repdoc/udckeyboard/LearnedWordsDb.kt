@@ -16,7 +16,7 @@ data class ClipboardItem(
 /**
  * Local user data (plain SQLiteOpenHelper instead of Room to avoid new
  * dependencies; decision recorded in replica/build-log.md). Everything
- * stays on the phone — no internet permission exists in this app.
+ * stays on the phone — nothing is sent anywhere by this app.
  *
  * Tables:
  * - learned_words (phase 2): phonetic word choices (roman, bangla, count).

@@ -1,6 +1,7 @@
 package xyz.repdoc.udckeyboard
 
 import android.Manifest
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.pm.PackageManager
@@ -69,6 +70,20 @@ class KeyboardService : InputMethodService(), KeyboardListener {
      */
     private var sensitiveField: Boolean = false
 
+    // ---- real-time translate (v0.7.0) -----------------------------------
+    // ML Kit on-device, Bangla <-> English. Preview updates debounced
+    // ~300ms after the text before the cursor changes; Insert/Copy are
+    // explicit taps only, never automatic. Password fields: mode shows
+    // "off" and no field text is read at all.
+    private val translateEngine = TranslateEngine()
+    private var translateEnabled = false
+    private var translateBnToEn = true
+    private var translatePackReady: Boolean? = null // null = not checked
+    private var translateSeq = 0
+    private var lastTranslatedSource = ""
+    private var lastTranslation = ""
+    private var translateRunnable: Runnable? = null
+
     private var clipboardManager: ClipboardManager? = null
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
         captureClipboard()
@@ -86,6 +101,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         clipboardManager?.removePrimaryClipChangedListener(clipListener)
         speechRecognizer?.destroy()
         speechRecognizer = null
+        translateEngine.close()
         super.onDestroy()
     }
 
@@ -150,6 +166,22 @@ class KeyboardService : InputMethodService(), KeyboardListener {
             it.hasSelection = info != null &&
                 info.initialSelStart >= 0 &&
                 info.initialSelEnd > info.initialSelStart
+            // Translate mode survives field changes; the pack may have
+            // been deleted from settings meanwhile, so re-check, and
+            // refresh the preview for the new field (password fields
+            // show "off" and are never read).
+            it.translateMode = translateEnabled
+            it.translateBnToEn = translateBnToEn
+            if (translateEnabled) {
+                if (sensitiveField) {
+                    it.translateStatus = TranslateStatus.PASSWORD
+                    it.translatePreview = ""
+                    it.translateHasResult = false
+                } else {
+                    translatePackReady = null
+                    checkTranslatePack()
+                }
+            }
         }
         captureClipboard()
     }
@@ -195,6 +227,8 @@ class KeyboardService : InputMethodService(), KeyboardListener {
                 currentInputConnection?.finishComposingText()
             }
         }
+        // Cursor moved: the text before it (translate source) changed.
+        scheduleTranslate()
     }
 
     override fun onWindowShown() {
@@ -339,6 +373,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
             } else text
             ic.commitText(out, 1)
         }
+        scheduleTranslate()
     }
 
     override fun onBackspace() {
@@ -357,6 +392,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
                 sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
             }
         }
+        scheduleTranslate()
     }
 
     /**
@@ -420,6 +456,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
             lastWord = ""
             keyboardView?.candidates = emptyList()
         }
+        scheduleTranslate()
     }
 
     override fun onCandidateTap(text: String) {
@@ -432,6 +469,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
             ic.commitText("$text ", 1)
             lastWord = text
             showNextWords(text)
+            scheduleTranslate()
             return
         }
         val roman = composing.toString()
@@ -446,6 +484,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         lastWord = if (text != roman) text else ""
         if (lastWord.isNotBlank()) showNextWords(text)
         else keyboardView?.candidates = emptyList()
+        scheduleTranslate()
     }
 
     override fun onCursorMove(steps: Int) {
@@ -528,11 +567,197 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         }
     }
 
+    // ---- real-time translate (v0.7.0) -----------------------------------
+    // Owner order: the small model — ML Kit on-device translation.
+    // Gear panel Translate item toggles a preview block above the
+    // strip; direction chip swaps Bangla->English / English->Bangla
+    // (remembered; first use follows the current layout). Source is
+    // the text before the cursor (capped at 1000 chars, so very long
+    // fields translate/replace only the last 1000) plus the composing
+    // word's current Bangla form. Insert replaces that source range
+    // with the translation on explicit tap only.
+
+    override fun onTranslateToggle() {
+        val view = keyboardView ?: return
+        translateEnabled = !translateEnabled
+        view.translateMode = translateEnabled
+        if (!translateEnabled) {
+            translateSeq++
+            translateRunnable?.let { mainHandler.removeCallbacks(it) }
+            view.translatePreview = ""
+            view.translateHasResult = false
+            return
+        }
+        val prefs = Prefs.prefs(this)
+        translateBnToEn = if (prefs.contains(Prefs.KEY_TRANSLATE_BN_TO_EN)) {
+            prefs.getBoolean(Prefs.KEY_TRANSLATE_BN_TO_EN, true)
+        } else {
+            view.baseMode() != LayoutMode.ENGLISH
+        }
+        view.translateBnToEn = translateBnToEn
+        if (sensitiveField) {
+            view.translateStatus = TranslateStatus.PASSWORD
+            view.translatePreview = ""
+            view.translateHasResult = false
+            return
+        }
+        checkTranslatePack()
+    }
+
+    override fun onTranslateSwap() {
+        translateBnToEn = !translateBnToEn
+        Prefs.prefs(this).edit()
+            .putBoolean(Prefs.KEY_TRANSLATE_BN_TO_EN, translateBnToEn).apply()
+        keyboardView?.translateBnToEn = translateBnToEn
+        lastTranslatedSource = ""
+        lastTranslation = ""
+        scheduleTranslate(0)
+    }
+
+    override fun onTranslateDownload() {
+        val view = keyboardView ?: return
+        if (sensitiveField) return
+        view.translateStatus = TranslateStatus.DOWNLOADING
+        view.translateHasResult = false
+        translateEngine.downloadPack { ok ->
+            translatePackReady = ok
+            if (!translateEnabled) return@downloadPack
+            if (ok) {
+                keyboardView?.translateStatus = TranslateStatus.READY
+                scheduleTranslate(0)
+            } else {
+                keyboardView?.translateStatus = TranslateStatus.FAILED
+            }
+        }
+    }
+
+    private fun checkTranslatePack() {
+        val view = keyboardView ?: return
+        view.translateStatus = TranslateStatus.CHECKING
+        view.translateHasResult = false
+        translateEngine.checkPackDownloaded { downloaded ->
+            translatePackReady = downloaded
+            if (!translateEnabled || sensitiveField) return@checkPackDownloaded
+            if (downloaded) {
+                keyboardView?.translateStatus = TranslateStatus.READY
+                scheduleTranslate(0)
+            } else {
+                keyboardView?.translateStatus = TranslateStatus.MISSING
+            }
+        }
+    }
+
+    /** Debounced preview refresh; no-op when the mode is off. */
+    private fun scheduleTranslate(delayMs: Long = 300) {
+        if (!translateEnabled) return
+        translateRunnable?.let { mainHandler.removeCallbacks(it) }
+        val runnable = Runnable { runTranslate() }
+        translateRunnable = runnable
+        mainHandler.postDelayed(runnable, delayMs)
+    }
+
+    /**
+     * Raw source text: up to 1000 chars before the cursor. The
+     * composing word is usually already in that text; append its
+     * Bangla form only when the editor does not include it.
+     */
+    private fun translateSourceRaw(): String {
+        val ic = currentInputConnection ?: return ""
+        var before = ic.getTextBeforeCursor(1000, 0)?.toString() ?: ""
+        if (composing.isNotEmpty()) {
+            val cand = candidate()
+            if (cand.isNotEmpty() && !before.endsWith(cand)) {
+                before += cand
+            }
+        }
+        return before
+    }
+
+    private fun runTranslate() {
+        val view = keyboardView ?: return
+        if (!translateEnabled) return
+        if (sensitiveField) {
+            view.translateStatus = TranslateStatus.PASSWORD
+            view.translatePreview = ""
+            view.translateHasResult = false
+            return
+        }
+        if (translatePackReady != true) return // status row explains
+        val source = translateSourceRaw().trim()
+        if (source.isEmpty()) {
+            translateSeq++
+            lastTranslatedSource = ""
+            lastTranslation = ""
+            view.translatePreview = "Type to translate"
+            view.translateHasResult = false
+            return
+        }
+        if (source == lastTranslatedSource && lastTranslation.isNotEmpty()) {
+            view.translatePreview = lastTranslation
+            view.translateHasResult = true
+            return
+        }
+        val seq = ++translateSeq
+        translateEngine.translate(translateBnToEn, source) { result ->
+            // Discard stale results: a newer keystroke/swap wins.
+            if (seq != translateSeq || !translateEnabled || sensitiveField) {
+                return@translate
+            }
+            if (result.isNullOrBlank()) {
+                keyboardView?.translatePreview = "Translation failed — keep typing"
+                keyboardView?.translateHasResult = false
+                return@translate
+            }
+            lastTranslatedSource = source
+            lastTranslation = result.trim()
+            keyboardView?.translatePreview = lastTranslation
+            keyboardView?.translateHasResult = true
+        }
+    }
+
+    override fun onTranslateInsert() {
+        if (!translateEnabled || sensitiveField) return
+        if (lastTranslation.isEmpty()) return
+        // Never insert a stale translation over newer text: refresh
+        // the preview instead and let the user tap again.
+        if (translateSourceRaw().trim() != lastTranslatedSource) {
+            scheduleTranslate(0)
+            return
+        }
+        val ic = currentInputConnection ?: return
+        if (composing.isNotEmpty()) commitComposing()
+        val raw = ic.getTextBeforeCursor(1000, 0)?.toString() ?: return
+        if (raw.trim() != lastTranslatedSource) {
+            scheduleTranslate(0)
+            return
+        }
+        val leading = raw.takeWhile { it.isWhitespace() }
+        val trailing = raw.takeLastWhile { it.isWhitespace() }
+        ic.deleteSurroundingText(raw.length, 0)
+        // Keep the user's spacing; add one trailing space when there
+        // was none so typing can continue right after the insert.
+        ic.commitText(
+            leading + lastTranslation + trailing.ifEmpty { " " }, 1
+        )
+        lastWord = ""
+        keyboardView?.candidates = emptyList()
+        scheduleTranslate()
+    }
+
+    override fun onTranslateCopy() {
+        if (!translateEnabled || sensitiveField) return
+        if (lastTranslation.isEmpty()) return
+        clipboardManager?.setPrimaryClip(
+            ClipData.newPlainText("translation", lastTranslation)
+        )
+        Toast.makeText(this, "Translation copied", Toast.LENGTH_SHORT).show()
+    }
+
     // ---- voice input (v0.6.0) ------------------------------------------
     // Real Android SpeechRecognizer with the engine chosen in Advanced
     // settings. The recognizer engine itself may work online (e.g.
-    // Google's) depending on the device; this app adds no internet
-    // permission of its own. Errors are shown in English, never crash.
+    // Google's) depending on the device. Errors are shown in
+    // English, never crash.
 
     private var speechRecognizer: SpeechRecognizer? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -631,6 +856,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
                     ?.firstOrNull()?.trim().orEmpty()
                 if (text.isNotEmpty()) {
                     currentInputConnection?.commitText("$text ", 1)
+                    scheduleTranslate()
                 }
             }
             override fun onPartialResults(partialResults: Bundle?) {
@@ -684,6 +910,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         } else {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
         }
+        scheduleTranslate()
     }
 
     // ---- clipboard ------------------------------------------------------
@@ -740,6 +967,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         lastWord = ""
         keyboardView?.candidates = emptyList()
         ic.commitText(item.text, 1)
+        scheduleTranslate()
     }
 
     override fun onClipboardDelete(item: ClipboardItem) {
@@ -792,6 +1020,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
             lastWord = ""
             keyboardView?.candidates = emptyList()
         }
+        scheduleTranslate()
     }
 
     /**

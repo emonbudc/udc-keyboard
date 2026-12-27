@@ -4,9 +4,15 @@
     <!-- Keypress vibration feedback (Advanced settings) -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Voice typing (mic in the top pill); asked at runtime, only
-         used while dictating. No internet permission: recognition is
-         done by the phone's speech engine, which may itself be online. -->
+         used while dictating. Recognition is done by the phone's
+         speech engine, which may itself be online. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Real-time translation (v0.7.0): internet is used only to
+         download the ML Kit Bengali language pack (~30 MB, on user
+         tap) and for ML Kit's own model/metric contact with Google.
+         Translation itself runs on-device; typed text is not sent. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application
         android:allowBackup="true"

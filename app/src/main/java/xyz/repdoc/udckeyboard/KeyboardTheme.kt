@@ -254,6 +254,9 @@ object Prefs {
     const val KEY_HEIGHT_PERCENT = "keyboard_height_percent"
     const val KEY_LAST_BANGLA_LAYOUT = "last_bangla_layout"
 
+    // v0.7.0 real-time translate: last direction (true = Bangla -> English)
+    const val KEY_TRANSLATE_BN_TO_EN = "translate_bangla_to_english"
+
     fun prefs(context: android.content.Context) =
         context.getSharedPreferences(NAME, android.content.Context.MODE_PRIVATE)
 

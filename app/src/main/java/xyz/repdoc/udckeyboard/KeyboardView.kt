@@ -63,7 +63,19 @@ interface KeyboardListener {
     fun onVoice()
     /** Open the dedicated number pad (service commits composing first). */
     fun onOpenNumberPad()
+    /** Gear-panel Translate item / preview-row close: toggle the mode. */
+    fun onTranslateToggle()
+    /** Direction chip tap: swap Bangla->English / English->Bangla. */
+    fun onTranslateSwap()
+    /** Insert button (or preview tap): replace source with translation. */
+    fun onTranslateInsert()
+    fun onTranslateCopy()
+    /** Download / retry the language pack. */
+    fun onTranslateDownload()
 }
+
+/** Real-time translate preview-row state (v0.7.0), set by the service. */
+enum class TranslateStatus { READY, CHECKING, MISSING, DOWNLOADING, FAILED, PASSWORD }
 
 /**
  * Custom-drawn keyboard surface. v0.6.0 redesign (owner mockup, own
@@ -183,6 +195,38 @@ class KeyboardView(context: Context) : View(context) {
     private var toolLayoutRects: List<Pair<LayoutMode, RectF>> = emptyList()
     private var emojiPickRect = RectF()
     private var micRect = RectF()
+    private var toolTranslateRect = RectF()
+    // Real-time translate (v0.7.0): preview block above the strip.
+    var translateMode: Boolean = false
+        set(value) { field = value; requestLayout(); invalidate() }
+    var translateBnToEn: Boolean = true
+        set(value) { field = value; invalidate() }
+    var translatePreview: String = ""
+        set(value) { field = value; invalidate() }
+    var translateStatus: TranslateStatus = TranslateStatus.READY
+        set(value) { field = value; invalidate() }
+    /** True when the preview holds a real translation (Insert/Copy live). */
+    var translateHasResult: Boolean = false
+        set(value) { field = value; invalidate() }
+    private var translateRowRect = RectF()
+    private var translateChipRect = RectF()
+    private var translatePreviewRect = RectF()
+    private var translateInsertRect = RectF()
+    private var translateCopyRect = RectF()
+    private var translateCloseRect = RectF()
+    private var downTranslateTarget: String = ""
+
+    /** Extra height of the translate preview block (0 when off/emoji). */
+    private fun translateRowHeight(): Float {
+        if (!translateMode || mode == LayoutMode.EMOJI) return 0f
+        val landscape = resources.configuration.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val base = if (landscape) 80f else 92f
+        // Height slider scales it too, within sane bounds so the
+        // control row and preview line stay tappable/readable.
+        return dp((base * Prefs.heightPercent(context) / 100f)
+            .coerceIn(78f, 106f))
+    }
 
     /** Voice state, set by the service. */
     var voiceListening: Boolean = false
@@ -581,8 +625,8 @@ class KeyboardView(context: Context) : View(context) {
     // on top (Recent + nine fixed categories from EmojiData), scrollable
     // grid, bottom bar with ABC and backspace. Own colours from the
     // theme; only the functional structure follows the owner's reference.
-    // No GIF/sticker tabs — those need internet content, and the app has
-    // no internet permission. No emoji search (no keyword map yet).
+    // No GIF/sticker tabs — those need internet content. No emoji
+    // search (no keyword map yet).
 
     private fun recentEmoji(): List<String> =
         prefs().getString(Prefs.KEY_RECENT_EMOJI, "")
@@ -958,10 +1002,11 @@ class KeyboardView(context: Context) : View(context) {
             }
             else -> rows().size
         }
+        val trH = translateRowHeight()
         val height = if (panel == Panel.TOOLS) {
-            (stripH + dp(392f)).toInt()
+            (trH + stripH + dp(392f)).toInt()
         } else {
-            (stripH + rowCount * keyH + (rowCount - 1) * dp(3f) + dp(7f)).toInt()
+            (trH + stripH + rowCount * keyH + (rowCount - 1) * dp(3f) + dp(7f)).toInt()
         }
         setMeasuredDimension(width, height)
     }
@@ -973,12 +1018,14 @@ class KeyboardView(context: Context) : View(context) {
         val gap = dp(3f)
         val sidePad = dp(5f)
         val stripH = stripHeight()
-        stripRect = RectF(0f, 0f, width.toFloat(), stripH)
+        val trH = translateRowHeight()
+        stripRect = RectF(0f, trH, width.toFloat(), trH + stripH)
+        layoutTranslateRow(trH)
         // Strip (owner v0.6.6): [gear] [suggestion — widest] [emoji]
         // [mic]. No অ|En pill: spacebar swipe / globe switch layouts,
         // and the gear panel carries a layout row too.
-        val pillTop = dp(5f)
-        val pillBottom = stripH - dp(5f)
+        val pillTop = trH + dp(5f)
+        val pillBottom = trH + stripH - dp(5f)
         val rightW = minOf(dp(88f), width * 0.26f)
         val gearW = dp(46f)
         rightPillRect = RectF(width - sidePad - rightW, pillTop,
@@ -1012,7 +1059,7 @@ class KeyboardView(context: Context) : View(context) {
             }
         }
         val result = mutableListOf<PlacedKey>()
-        var y = stripH + dp(2f)
+        var y = trH + stripH + dp(2f)
         // Key unit from the 10-key row: 10 units + 9 inner gaps + 2 side
         // pads (= gap each) exactly fill the width. The inset 9-key row
         // (all weight 1) reuses that unit and is centred; every other row
@@ -1056,9 +1103,57 @@ class KeyboardView(context: Context) : View(context) {
         layoutPanel()
     }
 
+    /**
+     * Translate preview block geometry (v0.7.0): control row
+     * (direction chip with swap, Insert, Copy, close) over a
+     * full-width preview line, so the live translation stays readable
+     * even at 320dp. Control targets are ~40dp tall at 100% height
+     * (the block scales with the height slider, 78-106dp total);
+     * widths stay >=44dp except close (44dp).
+     */
+    private fun layoutTranslateRow(trH: Float) {
+        if (trH <= 0f) {
+            translateRowRect = RectF()
+            translateChipRect = RectF()
+            translatePreviewRect = RectF()
+            translateInsertRect = RectF()
+            translateCopyRect = RectF()
+            translateCloseRect = RectF()
+            return
+        }
+        val pad = dp(5f)
+        translateRowRect = RectF(pad, dp(4f), width - pad, trH - dp(2f))
+        val innerL = translateRowRect.left + dp(6f)
+        val innerR = translateRowRect.right - dp(6f)
+        val controlsTop = translateRowRect.top + dp(5f)
+        val controlsH = (translateRowRect.height() - dp(14f)) * 0.52f
+        val controlsBottom = controlsTop + controlsH
+        val closeW = dp(44f)
+        val copyW = dp(58f)
+        val insertW = dp(68f)
+        val gap = dp(6f)
+        translateCloseRect = RectF(innerR - closeW, controlsTop,
+            innerR, controlsBottom)
+        translateCopyRect = RectF(translateCloseRect.left - gap - copyW,
+            controlsTop, translateCloseRect.left - gap, controlsBottom)
+        translateInsertRect = RectF(translateCopyRect.left - gap - insertW,
+            controlsTop, translateCopyRect.left - gap, controlsBottom)
+        val chipMaxW = translateInsertRect.left - gap - innerL
+        val label = if (translateBnToEn) "বাংলা → English" else "English → বাংলা"
+        textPaint.textSize = sp(14.5f)
+        textPaint.isFakeBoldText = true
+        val chipW = minOf(textPaint.measureText(label) + dp(46f), chipMaxW)
+        textPaint.isFakeBoldText = false
+        translateChipRect = RectF(innerL, controlsTop,
+            innerL + maxOf(chipW, dp(64f)), controlsBottom)
+        translatePreviewRect = RectF(innerL, controlsBottom + dp(3f),
+            innerR, translateRowRect.bottom - dp(4f))
+    }
+
     /** Rects for the open panel (header buttons, clipboard rows, quick-edit grid). */
     private fun layoutPanel() {
-        val stripH = stripHeight()
+        // Panel sits below strip (+ translate block when it is on).
+        val stripH = translateRowHeight() + stripHeight()
         val headerH = dp(48f)
         val gap = dp(4f)
         panelCloseRect = RectF(width - dp(52f), stripH, width.toFloat(), stripH + headerH)
@@ -1097,12 +1192,16 @@ class KeyboardView(context: Context) : View(context) {
         // Tools panel geometry (below the same header).
         val pad = dp(8f)
         val toolTop = listTop + dp(2f)
-        val toolCellW = (width - pad * 2f - gap * 2f) / 3f
+        // Four tools across (v0.7.0 adds Translate): at 320dp each
+        // card is ~73dp wide, labels shrink to fit in drawToolsPanel.
+        val toolCellW = (width - pad * 2f - gap * 3f) / 4f
         val toolCellH = dp(62f)
         toolPadRect = RectF(pad, toolTop, pad + toolCellW, toolTop + toolCellH)
-        toolClipRect = RectF(pad + toolCellW + gap, toolTop,
+        toolTranslateRect = RectF(pad + toolCellW + gap, toolTop,
             pad + toolCellW * 2f + gap, toolTop + toolCellH)
-        toolEditRect = RectF(pad + (toolCellW + gap) * 2f, toolTop,
+        toolClipRect = RectF(pad + (toolCellW + gap) * 2f, toolTop,
+            pad + toolCellW * 3f + gap * 2f, toolTop + toolCellH)
+        toolEditRect = RectF(pad + (toolCellW + gap) * 3f, toolTop,
             width - pad, toolTop + toolCellH)
         // Layout row (v0.6.6, replaces the অ|En pill): four chips.
         val layoutLabelTop = toolTop + toolCellH + dp(10f)
@@ -1320,6 +1419,49 @@ class KeyboardView(context: Context) : View(context) {
         }
         canvas.drawPath(up, paint)
         canvas.drawPath(down, paint)
+        paint.style = Paint.Style.FILL
+    }
+
+    /** Translate icon: two opposite arrows in a rounded tile. */
+    private fun drawTranslateIcon(canvas: Canvas, rect: RectF, color: Int) {
+        val cx = rect.centerX()
+        val cy = rect.centerY()
+        iconStroke(color)
+        canvas.drawRoundRect(
+            RectF(cx - dp(12f), cy - dp(10f), cx + dp(12f), cy + dp(10f)),
+            dp(5f), dp(5f), paint
+        )
+        // Top arrow right, bottom arrow left.
+        canvas.drawLine(cx - dp(7f), cy - dp(3.5f), cx + dp(7f), cy - dp(3.5f), paint)
+        val headR = Path().apply {
+            moveTo(cx + dp(3.5f), cy - dp(7f)); lineTo(cx + dp(7f), cy - dp(3.5f))
+            lineTo(cx + dp(3.5f), cy)
+        }
+        canvas.drawPath(headR, paint)
+        canvas.drawLine(cx + dp(7f), cy + dp(3.5f), cx - dp(7f), cy + dp(3.5f), paint)
+        val headL = Path().apply {
+            moveTo(cx - dp(3.5f), cy); lineTo(cx - dp(7f), cy + dp(3.5f))
+            lineTo(cx - dp(3.5f), cy + dp(7f))
+        }
+        canvas.drawPath(headL, paint)
+        paint.style = Paint.Style.FILL
+    }
+
+    /** Swap icon for the direction chip: two small opposite arrows. */
+    private fun drawSwapIcon(canvas: Canvas, cx: Float, cy: Float, color: Int) {
+        iconStroke(color)
+        canvas.drawLine(cx - dp(7f), cy - dp(3.5f), cx + dp(7f), cy - dp(3.5f), paint)
+        val headR = Path().apply {
+            moveTo(cx + dp(3.5f), cy - dp(7f)); lineTo(cx + dp(7f), cy - dp(3.5f))
+            lineTo(cx + dp(3.5f), cy)
+        }
+        canvas.drawPath(headR, paint)
+        canvas.drawLine(cx + dp(7f), cy + dp(3.5f), cx - dp(7f), cy + dp(3.5f), paint)
+        val headL = Path().apply {
+            moveTo(cx - dp(3.5f), cy); lineTo(cx - dp(7f), cy + dp(3.5f))
+            lineTo(cx - dp(3.5f), cy + dp(7f))
+        }
+        canvas.drawPath(headL, paint)
         paint.style = Paint.Style.FILL
     }
 
@@ -1583,6 +1725,140 @@ class KeyboardView(context: Context) : View(context) {
         canvas.drawRoundRect(rect, dp(14f), dp(14f), paint)
     }
 
+    /**
+     * Real-time translate preview block (v0.7.0), above the strip.
+     * Direction chip (tap = swap) + Insert + Copy + close on the
+     * control row; live preview on its own full-width line below
+     * (latest words kept visible, small "by Google" attribution as
+     * ML Kit translation terms require). Pack states replace the
+     * preview line; typing keeps working in every state.
+     */
+    private fun drawTranslateRow(canvas: Canvas) {
+        if (translateRowRect.isEmpty) return
+        drawCard(canvas, translateRowRect, theme.suggestionBg, dp(14f))
+        // Direction chip.
+        drawCard(canvas, translateChipRect, theme.pillBg,
+            translateChipRect.height() / 2f)
+        val chipLabel = if (translateBnToEn) "বাংলা → English" else "English → বাংলা"
+        textPaint.color = theme.text
+        textPaint.isFakeBoldText = true
+        var chipSp = 14.5f
+        textPaint.textSize = sp(chipSp)
+        val chipAvail = translateChipRect.width() - dp(40f)
+        while (chipSp > 11f && textPaint.measureText(chipLabel) > chipAvail) {
+            chipSp -= 0.5f
+            textPaint.textSize = sp(chipSp)
+        }
+        textPaint.textAlign = Paint.Align.LEFT
+        val chipTy = translateChipRect.centerY() -
+            (textPaint.descent() + textPaint.ascent()) / 2f
+        val chipCount = textPaint.breakText(chipLabel, true, chipAvail, null)
+        val chipShown = if (chipCount < chipLabel.length) {
+            chipLabel.substring(0, maxOf(0, chipCount - 1)) + "…"
+        } else chipLabel
+        canvas.drawText(chipShown, translateChipRect.left + dp(12f), chipTy, textPaint)
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.isFakeBoldText = false
+        drawSwapIcon(canvas, translateChipRect.right - dp(16f),
+            translateChipRect.centerY(), theme.accent)
+        // Insert (accent) + Copy + close; dimmed without a result.
+        val live = translateHasResult &&
+            translateStatus == TranslateStatus.READY
+        paint.alpha = if (live) 255 else 110
+        drawCard(canvas, translateInsertRect, theme.enterBg, dp(12f))
+        paint.alpha = 255
+        textPaint.alpha = if (live) 255 else 120
+        textPaint.color = Color.WHITE
+        textPaint.isFakeBoldText = true
+        textPaint.textSize = sp(14.5f)
+        var ty = translateInsertRect.centerY() -
+            (textPaint.descent() + textPaint.ascent()) / 2f
+        canvas.drawText("Insert", translateInsertRect.centerX(), ty, textPaint)
+        textPaint.isFakeBoldText = false
+        drawCard(canvas, translateCopyRect, theme.keyBg, dp(12f))
+        textPaint.color = theme.text
+        ty = translateCopyRect.centerY() -
+            (textPaint.descent() + textPaint.ascent()) / 2f
+        canvas.drawText("Copy", translateCopyRect.centerX(), ty, textPaint)
+        textPaint.alpha = 255
+        drawCloseIcon(canvas, translateCloseRect, theme.textSecondary)
+        // Preview line.
+        val previewCy = translatePreviewRect.centerY()
+        when (translateStatus) {
+            TranslateStatus.PASSWORD, TranslateStatus.CHECKING,
+            TranslateStatus.DOWNLOADING -> {
+                textPaint.color = theme.textSecondary
+                textPaint.textSize = sp(14f)
+                val msg = when (translateStatus) {
+                    TranslateStatus.PASSWORD ->
+                        "Translate off in password fields"
+                    TranslateStatus.CHECKING -> "Checking language pack…"
+                    else -> "Downloading language pack (~30 MB)…"
+                }
+                ty = previewCy - (textPaint.descent() + textPaint.ascent()) / 2f
+                canvas.drawText(msg, translatePreviewRect.centerX(), ty, textPaint)
+            }
+            TranslateStatus.MISSING, TranslateStatus.FAILED -> {
+                // The whole preview line is the download button.
+                paint.color = theme.enterBg
+                canvas.drawRoundRect(translatePreviewRect, dp(10f), dp(10f), paint)
+                textPaint.color = Color.WHITE
+                textPaint.isFakeBoldText = true
+                var dlSp = 14f
+                textPaint.textSize = sp(dlSp)
+                val msg = if (translateStatus == TranslateStatus.MISSING) {
+                    "Download language pack (~30 MB, Wi-Fi recommended)"
+                } else {
+                    "Download failed — tap to retry"
+                }
+                val avail = translatePreviewRect.width() - dp(20f)
+                while (dlSp > 11f && textPaint.measureText(msg) > avail) {
+                    dlSp -= 0.5f
+                    textPaint.textSize = sp(dlSp)
+                }
+                ty = previewCy - (textPaint.descent() + textPaint.ascent()) / 2f
+                canvas.drawText(msg, translatePreviewRect.centerX(), ty, textPaint)
+                textPaint.isFakeBoldText = false
+            }
+            TranslateStatus.READY -> {
+                val text = translatePreview.ifEmpty { "Type to translate" }
+                textPaint.color =
+                    if (translateHasResult) theme.text else theme.textSecondary
+                var prevSp = 16f
+                textPaint.textSize = sp(prevSp)
+                val attributionW = if (translateHasResult) dp(56f) else 0f
+                val avail = translatePreviewRect.width() - dp(16f) - attributionW
+                while (prevSp > 13f && textPaint.measureText(text) > avail) {
+                    prevSp -= 0.5f
+                    textPaint.textSize = sp(prevSp)
+                }
+                // Keep the latest words visible: ellipsize the start.
+                var shown = text.replace('\n', ' ')
+                if (textPaint.measureText(shown) > avail) {
+                    var lo = 0
+                    var hi = shown.length
+                    while (lo < hi) {
+                        val mid = (lo + hi) / 2
+                        if (textPaint.measureText("…" + shown.substring(mid)) <= avail) {
+                            hi = mid
+                        } else lo = mid + 1
+                    }
+                    shown = "…" + shown.substring(lo)
+                }
+                textPaint.textAlign = Paint.Align.LEFT
+                ty = previewCy - (textPaint.descent() + textPaint.ascent()) / 2f
+                canvas.drawText(shown, translatePreviewRect.left + dp(8f), ty, textPaint)
+                textPaint.textAlign = Paint.Align.CENTER
+                if (translateHasResult) {
+                    textPaint.color = theme.textSecondary
+                    textPaint.textSize = sp(10.5f)
+                    canvas.drawText("by Google",
+                        translatePreviewRect.right - dp(28f), ty, textPaint)
+                }
+            }
+        }
+    }
+
     private fun drawStrip(canvas: Canvas) {
         val radius = (centrePillRect.height() / 2f)
         var ty = 0f
@@ -1705,7 +1981,13 @@ class KeyboardView(context: Context) : View(context) {
                 rect.right, rect.top + dp(36f))
             drawIcon(iconRect, if (active) theme.accent else theme.text)
             textPaint.color = theme.text
-            textPaint.textSize = sp(12.5f)
+            var labelSp = 12.5f
+            textPaint.textSize = sp(labelSp)
+            while (labelSp > 10f &&
+                textPaint.measureText(label) > rect.width() - dp(8f)) {
+                labelSp -= 0.5f
+                textPaint.textSize = sp(labelSp)
+            }
             val ty = rect.bottom - dp(10f)
             canvas.drawText(label, rect.centerX(), ty, textPaint)
         }
@@ -1713,6 +1995,11 @@ class KeyboardView(context: Context) : View(context) {
             if (mode == LayoutMode.NUMBER_PAD) "Close pad" else "Number pad",
             mode == LayoutMode.NUMBER_PAD) { r, c ->
             drawNumberPadIcon(canvas, r, c)
+        }
+        toolCard(toolTranslateRect,
+            if (translateMode) "Translate on" else "Translate",
+            translateMode) { r, c ->
+            drawTranslateIcon(canvas, r, c)
         }
         toolCard(toolClipRect, "Clipboard", false) { r, c ->
             drawClipboardIcon(canvas, r, c)
@@ -1850,7 +2137,7 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     private fun drawPanel(canvas: Canvas) {
-        val stripH = stripHeight()
+        val stripH = translateRowHeight() + stripHeight()
         val headerH = dp(48f)
         val gap = dp(4f)
         // Header: panel title left, Clear (clipboard only) + Close right.
@@ -1951,6 +2238,7 @@ class KeyboardView(context: Context) : View(context) {
             drawPressedOverlay(canvas)
             return
         }
+        drawTranslateRow(canvas)
         drawStrip(canvas)
         drawPressedOverlay(canvas)
 
@@ -2295,6 +2583,10 @@ class KeyboardView(context: Context) : View(context) {
                 closePanel()
                 l.onOpenNumberPad()
             }
+            panel == Panel.TOOLS && toolTranslateRect.contains(x, y) -> {
+                closePanel()
+                l.onTranslateToggle()
+            }
             panel == Panel.TOOLS && toolClipRect.contains(x, y) -> {
                 closePanel()
                 l.onRequestClipboard()
@@ -2362,6 +2654,27 @@ class KeyboardView(context: Context) : View(context) {
                 downTime = event.downTime
                 longPressFired = false
                 cursorMode = false
+                if (translateRowRect.contains(event.x, event.y)) {
+                    pressed = null
+                    downTranslateTarget = when {
+                        translateChipRect.contains(event.x, event.y) -> "chip"
+                        translateInsertRect.contains(event.x, event.y) -> "insert"
+                        translateCopyRect.contains(event.x, event.y) -> "copy"
+                        translateCloseRect.contains(event.x, event.y) -> "close"
+                        translatePreviewRect.contains(event.x, event.y) -> "preview"
+                        else -> ""
+                    }
+                    pressedRect = when (downTranslateTarget) {
+                        "chip" -> translateChipRect
+                        "insert" -> translateInsertRect
+                        "copy" -> translateCopyRect
+                        "close" -> translateCloseRect
+                        "preview" -> translatePreviewRect
+                        else -> null
+                    }
+                    invalidate()
+                    return true
+                }
                 if (stripRect.contains(event.x, event.y)) {
                     pressed = null
                     stripLongPressFired = false
@@ -2559,6 +2872,28 @@ class KeyboardView(context: Context) : View(context) {
                 // UX audit: a tap only counts where the finger went
                 // down — sliding from a key into the strip (or the
                 // reverse) used to trigger the strip/panel by accident.
+                if (translateRowRect.contains(downX, downY)) {
+                    val target = downTranslateTarget
+                    downTranslateTarget = ""
+                    if (translateRowRect.contains(event.x, event.y)) {
+                        keyFeedback()
+                        when (target) {
+                            "chip" -> listener?.onTranslateSwap()
+                            "insert" -> listener?.onTranslateInsert()
+                            "copy" -> listener?.onTranslateCopy()
+                            "close" -> listener?.onTranslateToggle()
+                            "preview" -> when (translateStatus) {
+                                TranslateStatus.MISSING,
+                                TranslateStatus.FAILED ->
+                                    listener?.onTranslateDownload()
+                                TranslateStatus.READY ->
+                                    listener?.onTranslateInsert()
+                                else -> {}
+                            }
+                        }
+                    }
+                    return true
+                }
                 if (stripRect.contains(downX, downY)) {
                     if (!stripLongPressFired && stripRect.contains(event.x, event.y)) {
                         stripTap(event.x, event.y)
