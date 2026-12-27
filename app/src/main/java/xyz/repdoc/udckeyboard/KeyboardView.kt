@@ -23,7 +23,7 @@ enum class LayoutMode { PHONETIC, JATIYO, PROBHAT, ENGLISH, SYMBOLS, SYMBOLS2, E
 enum class KeyType { CHAR, SHIFT, BACKSPACE, SPACE, ENTER, SYMBOL_TOGGLE, SYMBOL_PAGE, EMOJI_TOGGLE, COMMA, PERIOD, GLOBE }
 
 /** Panels that replace the key area (phase 4). */
-enum class Panel { NONE, CLIPBOARD, QUICK_EDIT }
+enum class Panel { NONE, CLIPBOARD, QUICK_EDIT, TOOLS }
 
 /** Editing actions from the quick-edit panel and x/c/v long-press. */
 enum class EditAction {
@@ -172,6 +172,14 @@ class KeyboardView(context: Context) : View(context) {
     private var centrePillRect = RectF()
     private var rightPillRect = RectF()
     private var suggestionRect = RectF()
+    // Tools (gear) panel targets.
+    private var toolPadRect = RectF()
+    private var toolClipRect = RectF()
+    private var toolEditRect = RectF()
+    private var toolThemeRects: List<Pair<String, RectF>> = emptyList()
+    private var toolHeightMinusRect = RectF()
+    private var toolHeightPlusRect = RectF()
+    private var toolSettingsRect = RectF()
     private var banglaPickRect = RectF()
     private var enPickRect = RectF()
     private var emojiPickRect = RectF()
@@ -350,11 +358,14 @@ class KeyboardView(context: Context) : View(context) {
         panel = newPanel
         if (newPanel != Panel.NONE) candidates = emptyList()
         if (newPanel == Panel.CLIPBOARD) clipScroll = 0f
+        // Tools panel is taller than the key area; re-measure.
+        requestLayout()
         invalidate()
     }
 
     fun closePanel() {
         panel = Panel.NONE
+        requestLayout()
         invalidate()
     }
 
@@ -733,9 +744,9 @@ class KeyboardView(context: Context) : View(context) {
         canvas.drawText(
             if (catCount < catName.length) catName.substring(0, maxOf(0, catCount - 1)) + "…"
             else catName, width / 2f, ty, textPaint)
-        textPaint.color = theme.text
-        textPaint.textSize = sp(20f)
-        canvas.drawText("⌫", width - dp(48f), ty, textPaint)
+        drawBackspaceIcon(canvas,
+            RectF(width - dp(96f), bottomTop, width.toFloat(),
+                bottomTop + bottomH), theme.text)
     }
 
     /** Emoji index at a point in the grid, or null outside / past the end. */
@@ -916,11 +927,10 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     private fun stripHeight(): Float =
-        // v0.6.5 main-view redesign: two rows — toolbar pills on top,
-        // a dedicated always-visible suggestion bar below (owner:
-        // "suggested view nai"). Landscape keeps both rows shorter.
+        // v0.6.5 main view: one strip row — অ|En, gear (all tools
+        // inside), widest suggestion view, emoji, mic (owner order).
         dp(if (resources.configuration.orientation ==
-            android.content.res.Configuration.ORIENTATION_LANDSCAPE) 82f else 98f)
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE) 50f else 58f)
 
     private fun keyHeight(): Float {
         val landscape = resources.configuration.orientation ==
@@ -954,7 +964,11 @@ class KeyboardView(context: Context) : View(context) {
             }
             else -> rows().size
         }
-        val height = (stripH + rowCount * (keyH + dp(5f)) + dp(8f)).toInt()
+        val height = if (panel == Panel.TOOLS) {
+            (stripH + dp(316f)).toInt()
+        } else {
+            (stripH + rowCount * (keyH + dp(5f)) + dp(8f)).toInt()
+        }
         setMeasuredDimension(width, height)
     }
 
@@ -966,59 +980,46 @@ class KeyboardView(context: Context) : View(context) {
         val sidePad = dp(8f)
         val stripH = stripHeight()
         stripRect = RectF(0f, 0f, width.toFloat(), stripH)
-        // Three pills: left অ|En, centre candidates/icons, right emoji+mic.
+        // Strip (owner v0.6.5): [অ|En] [gear] [suggestion — widest]
+        // [emoji] [mic]. All toolbar tools live inside the gear panel.
         val pillTop = dp(5f)
-        // Row 1: toolbar pills. Row 2: suggestion bar (full width).
-        val pillBottom = pillTop + dp(if (stripH > dp(90f)) 40f else 34f)
-        suggestionRect = RectF(sidePad, pillBottom + dp(4f),
-            width - sidePad, stripH - dp(5f))
-        // Narrow screens give the centre pill more room (candidates and
-        // toolbar icons were squeezed to ~31dp at 320dp width).
-        val leftW = minOf(dp(96f), width * 0.30f)
-        val rightW = minOf(dp(96f), width * 0.28f)
+        val pillBottom = stripH - dp(5f)
+        val leftW = minOf(dp(88f), width * 0.26f)
+        val rightW = minOf(dp(88f), width * 0.26f)
+        val gearW = dp(46f)
         rightPillRect = RectF(width - sidePad - rightW, pillTop,
             width - sidePad, pillBottom)
         if (mode == LayoutMode.NUMBER_PAD) {
-            // Owner (v0.6.4): no layout shown in the pad — the অ|En
-            // pill is hidden and disabled, centre pill takes its
-            // space; strip icons remain.
+            // No layout shown in the pad (owner v0.6.4): gear first.
             leftPillRect = RectF()
             banglaPickRect = RectF()
             enPickRect = RectF()
-            centrePillRect = RectF(sidePad, pillTop,
-                rightPillRect.left - dp(6f), pillBottom)
+            gearRect = RectF(sidePad, pillTop, sidePad + gearW, pillBottom)
         } else {
             leftPillRect = RectF(sidePad, pillTop, sidePad + leftW, pillBottom)
-            centrePillRect = RectF(leftPillRect.right + dp(6f), pillTop,
-                rightPillRect.left - dp(6f), pillBottom)
+            gearRect = RectF(leftPillRect.right + dp(6f), pillTop,
+                leftPillRect.right + dp(6f) + gearW, pillBottom)
             banglaPickRect = RectF(leftPillRect.left, pillTop,
                 leftPillRect.centerX(), pillBottom)
             enPickRect = RectF(leftPillRect.centerX(), pillTop,
                 leftPillRect.right, pillBottom)
         }
+        centrePillRect = RectF(gearRect.right + dp(6f), pillTop,
+            rightPillRect.left - dp(6f), pillBottom)
+        suggestionRect = centrePillRect
         emojiPickRect = RectF(rightPillRect.left, pillTop,
             rightPillRect.centerX(), pillBottom)
         micRect = RectF(rightPillRect.centerX(), pillTop,
             rightPillRect.right, pillBottom)
-        // Toolbar icons live in the centre pill (row 1) so they never
-        // replace the suggestion bar. In the number pad the bar has
-        // no words, so the icons take the bar instead and stay large.
-        val iconHost = if (mode == LayoutMode.NUMBER_PAD) suggestionRect
-            else centrePillRect
-        val iconW = minOf(dp(52f), iconHost.width() / 4f)
-        val iconsLeft = iconHost.centerX() - iconW * 2f
-        numberPadIconRect = RectF(iconsLeft, iconHost.top,
-            iconsLeft + iconW, iconHost.bottom)
-        clipboardIconRect = RectF(iconsLeft + iconW, iconHost.top,
-            iconsLeft + iconW * 2f, iconHost.bottom)
-        editIconRect = RectF(iconsLeft + iconW * 2f, iconHost.top,
-            iconsLeft + iconW * 3f, iconHost.bottom)
-        gearRect = RectF(iconsLeft + iconW * 3f, iconHost.top,
-            iconsLeft + iconW * 4f, iconHost.bottom)
-        // Candidate cells share the full-width suggestion bar; each
-        // cell keeps at least ~64dp (393dp: 5 cells of ~75dp).
+        // Strip tool icons are gone (gear panel); keep rects empty so
+        // no stale target survives.
+        numberPadIconRect = RectF()
+        clipboardIconRect = RectF()
+        editIconRect = RectF()
+        // Candidate cells share the suggestion view; each cell keeps
+        // at least ~54dp (393dp: 3 cells, 320dp: 2, wide: 5).
         val shownAll = displayCandidates()
-        val maxShown = (suggestionRect.width() / dp(64f)).toInt()
+        val maxShown = (suggestionRect.width() / dp(54f)).toInt()
             .coerceIn(1, 5)
         val shown = shownAll.take(maxShown)
         candidateRects = if (shown.isEmpty()) emptyList() else {
@@ -1113,6 +1114,37 @@ class KeyboardView(context: Context) : View(context) {
             val top = listTop + rowIdx * (cellH + gap)
             Triple(action, label, RectF(left, top, left + cellW, top + cellH))
         }
+        // Tools panel geometry (below the same header).
+        val pad = dp(8f)
+        val toolTop = listTop + dp(2f)
+        val toolCellW = (width - pad * 2f - gap * 2f) / 3f
+        val toolCellH = dp(62f)
+        toolPadRect = RectF(pad, toolTop, pad + toolCellW, toolTop + toolCellH)
+        toolClipRect = RectF(pad + toolCellW + gap, toolTop,
+            pad + toolCellW * 2f + gap, toolTop + toolCellH)
+        toolEditRect = RectF(pad + (toolCellW + gap) * 2f, toolTop,
+            width - pad, toolTop + toolCellH)
+        val themeLabelTop = toolTop + toolCellH + dp(10f)
+        val themeTop = themeLabelTop + dp(22f)
+        val themeCols = 6
+        val themeCellW = (width - pad * 2f - gap * (themeCols - 1)) / themeCols
+        val themeCellH = dp(46f)
+        toolThemeRects = KeyboardTheme.ALL.mapIndexed { i, (id, _, _) ->
+            val col = i % themeCols
+            val rowIdx = i / themeCols
+            val left = pad + col * (themeCellW + gap)
+            val top = themeTop + rowIdx * (themeCellH + gap)
+            id to RectF(left, top, left + themeCellW, top + themeCellH)
+        }
+        val bottomTop = themeTop + themeCellH * 2f + gap + dp(10f)
+        val halfW = (width - pad * 2f - gap) / 2f
+        val btnW = dp(40f)
+        toolHeightMinusRect = RectF(pad + halfW - btnW * 2f - dp(44f),
+            bottomTop, pad + halfW - btnW - dp(44f), bottomTop + dp(52f))
+        toolHeightPlusRect = RectF(pad + halfW - btnW, bottomTop,
+            pad + halfW, bottomTop + dp(52f))
+        toolSettingsRect = RectF(pad + halfW + gap, bottomTop,
+            width - pad, bottomTop + dp(52f))
     }
 
     /**
@@ -1229,22 +1261,74 @@ class KeyboardView(context: Context) : View(context) {
         paint.style = Paint.Style.FILL
     }
 
-    /** Settings gear: toothed outline with a centre hole. */
+    /** Settings gear: eight teeth, body ring and centre hole. */
     private fun drawGearIcon(canvas: Canvas, rect: RectF, color: Int) {
         val cx = rect.centerX()
         val cy = rect.centerY()
         iconStroke(color)
-        for (i in 0 until 8) {
-            val a = i * Math.PI / 4.0
-            val cos = kotlin.math.cos(a).toFloat()
-            val sin = kotlin.math.sin(a).toFloat()
-            canvas.drawLine(
-                cx + cos * dp(7.5f), cy + sin * dp(7.5f),
-                cx + cos * dp(10.5f), cy + sin * dp(10.5f), paint
-            )
+        val teeth = 8
+        val outer = dp(11f)
+        val root = dp(8.2f)
+        val path = Path()
+        for (i in 0 until teeth) {
+            val a = i * 2.0 * Math.PI / teeth - Math.PI / 2.0
+            // Each tooth: root -> tip -> tip -> root (trapezoid).
+            val angles = doubleArrayOf(-0.30, -0.16, 0.16, 0.30)
+            val radii = floatArrayOf(root, outer, outer, root)
+            for (j in 0..3) {
+                val ang = a + angles[j]
+                val x = cx + (kotlin.math.cos(ang) * radii[j]).toFloat()
+                val y = cy + (kotlin.math.sin(ang) * radii[j]).toFloat()
+                if (i == 0 && j == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
         }
-        canvas.drawCircle(cx, cy, dp(7.5f), paint)
-        canvas.drawCircle(cx, cy, dp(2.8f), paint)
+        path.close()
+        canvas.drawPath(path, paint)
+        canvas.drawCircle(cx, cy, dp(3.2f), paint)
+        paint.style = Paint.Style.FILL
+    }
+
+    /** Close (x) icon, same stroke set. */
+    private fun drawCloseIcon(canvas: Canvas, rect: RectF, color: Int) {
+        val cx = rect.centerX()
+        val cy = rect.centerY()
+        val r = dp(7f)
+        iconStroke(color)
+        canvas.drawLine(cx - r, cy - r, cx + r, cy + r, paint)
+        canvas.drawLine(cx + r, cy - r, cx - r, cy + r, paint)
+        paint.style = Paint.Style.FILL
+    }
+
+    /** Check icon, same stroke set. */
+    private fun drawCheckIcon(canvas: Canvas, rect: RectF, color: Int) {
+        val cx = rect.centerX()
+        val cy = rect.centerY()
+        iconStroke(color)
+        val path = Path().apply {
+            moveTo(cx - dp(7f), cy + dp(0.5f))
+            lineTo(cx - dp(2.5f), cy + dp(5f))
+            lineTo(cx + dp(7f), cy - dp(5.5f))
+        }
+        canvas.drawPath(path, paint)
+        paint.style = Paint.Style.FILL
+    }
+
+    /** Keyboard-height icon: vertical double arrow. */
+    private fun drawHeightIcon(canvas: Canvas, rect: RectF, color: Int) {
+        val cx = rect.centerX()
+        val cy = rect.centerY()
+        iconStroke(color)
+        canvas.drawLine(cx, cy - dp(10f), cx, cy + dp(10f), paint)
+        val up = Path().apply {
+            moveTo(cx - dp(5f), cy - dp(5f)); lineTo(cx, cy - dp(10f))
+            lineTo(cx + dp(5f), cy - dp(5f))
+        }
+        val down = Path().apply {
+            moveTo(cx - dp(5f), cy + dp(5f)); lineTo(cx, cy + dp(10f))
+            lineTo(cx + dp(5f), cy + dp(5f))
+        }
+        canvas.drawPath(up, paint)
+        canvas.drawPath(down, paint)
         paint.style = Paint.Style.FILL
     }
 
@@ -1406,8 +1490,9 @@ class KeyboardView(context: Context) : View(context) {
             canvas.drawPath(path, paint)
         } else {
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = dp(2f)
+            paint.strokeWidth = dp(1.9f)
             paint.strokeJoin = Paint.Join.ROUND
+            paint.strokeCap = Paint.Cap.ROUND
             paint.color = color
             canvas.drawPath(path, paint)
             paint.style = Paint.Style.FILL
@@ -1428,11 +1513,7 @@ class KeyboardView(context: Context) : View(context) {
             lineTo(cx - w + dp(6.5f), cy + h)
             close()
         }
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = dp(2f)
-        paint.strokeJoin = Paint.Join.ROUND
-        paint.strokeCap = Paint.Cap.ROUND
-        paint.color = color
+        iconStroke(color)
         canvas.drawPath(path, paint)
         val x = cx + dp(3.5f)
         val r = dp(4f)
@@ -1446,13 +1527,14 @@ class KeyboardView(context: Context) : View(context) {
         val cx = rect.centerX()
         val cy = rect.centerY()
         val r = dp(11f)
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = dp(1.8f)
-        paint.color = color
+        iconStroke(color)
         canvas.drawCircle(cx, cy, r, paint)
         canvas.drawOval(RectF(cx - r * 0.45f, cy - r, cx + r * 0.45f, cy + r), paint)
-        canvas.drawLine(cx - r, cy - r * 0.42f, cx + r, cy - r * 0.42f, paint)
-        canvas.drawLine(cx - r, cy + r * 0.42f, cx + r, cy + r * 0.42f, paint)
+        // Latitude chords clipped to the circle (half-width 0.9r).
+        canvas.drawLine(cx - r * 0.9f, cy - r * 0.42f,
+            cx + r * 0.9f, cy - r * 0.42f, paint)
+        canvas.drawLine(cx - r * 0.9f, cy + r * 0.42f,
+            cx + r * 0.9f, cy + r * 0.42f, paint)
         paint.style = Paint.Style.FILL
     }
 
@@ -1484,20 +1566,21 @@ class KeyboardView(context: Context) : View(context) {
         paint.style = Paint.Style.FILL
     }
 
-    /** Small blue keyboard glyph used on the spacebar (own drawing). */
+    /** Small keyboard glyph on the spacebar, outline set. */
     private fun drawKeyboardGlyph(canvas: Canvas, cx: Float, cy: Float) {
-        val w = dp(22f)
-        val h = dp(15f)
-        paint.color = theme.accent
+        val w = dp(23f)
+        val h = dp(16f)
+        iconStroke(theme.accent)
         canvas.drawRoundRect(
             RectF(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f),
-            dp(3f), dp(3f), paint
+            dp(4f), dp(4f), paint
         )
-        paint.color = Color.WHITE
+        paint.style = Paint.Style.FILL
+        paint.color = theme.accent
         for (row in 0..1) for (col in 0..3) {
             canvas.drawCircle(
-                cx - dp(6.5f) + col * dp(4.4f),
-                cy - dp(3f) + row * dp(5.5f), dp(1.3f), paint
+                cx - dp(6.6f) + col * dp(4.4f),
+                cy - dp(3f) + row * dp(5.5f), dp(1.25f), paint
             )
         }
     }
@@ -1546,23 +1629,13 @@ class KeyboardView(context: Context) : View(context) {
                 leftPillRect.bottom - dp(9f), paint)
         }
 
-        // Centre pill (row 1): toolbar icons, always reachable; they
-        // no longer replace the suggestion view. In the pad the icons
-        // move into the suggestion bar, so no centre pill is drawn.
-        if (mode != LayoutMode.NUMBER_PAD) {
-            drawCard(canvas, centrePillRect, theme.pillBg, radius)
-            drawNumberPadIcon(canvas, numberPadIconRect, theme.textSecondary)
-            drawClipboardIcon(canvas, clipboardIconRect,
-                if (panel == Panel.CLIPBOARD) theme.accent
-                else theme.textSecondary)
-            drawPencilIcon(canvas, editIconRect,
-                if (panel == Panel.QUICK_EDIT) theme.accent
-                else theme.textSecondary)
-            drawGearIcon(canvas, gearRect, theme.textSecondary)
-        }
+        // Gear pill beside অ|En: every toolbar tool lives inside it.
+        drawCard(canvas, gearRect, theme.pillBg, radius)
+        drawGearIcon(canvas, gearRect,
+            if (panel == Panel.TOOLS) theme.accent else theme.textSecondary)
 
-        // Suggestion bar (row 2): dedicated, always visible, distinct
-        // surface. Voice/tooltip messages take the bar briefly.
+        // Suggestion view: widest element, always visible, distinct
+        // surface. Voice/tooltip messages take it briefly.
         drawCard(canvas, suggestionRect, theme.suggestionBg, dp(14f))
         when {
             tooltipText.isNotEmpty() -> {
@@ -1635,14 +1708,12 @@ class KeyboardView(context: Context) : View(context) {
                 textPaint.isFakeBoldText = false
             }
             mode == LayoutMode.NUMBER_PAD -> {
-                drawNumberPadIcon(canvas, numberPadIconRect, theme.accent)
-                drawClipboardIcon(canvas, clipboardIconRect,
-                    if (panel == Panel.CLIPBOARD) theme.accent
-                    else theme.textSecondary)
-                drawPencilIcon(canvas, editIconRect,
-                    if (panel == Panel.QUICK_EDIT) theme.accent
-                    else theme.textSecondary)
-                drawGearIcon(canvas, gearRect, theme.textSecondary)
+                textPaint.color = theme.textSecondary
+                textPaint.textSize = sp(14f)
+                ty = suggestionRect.centerY() -
+                    (textPaint.descent() + textPaint.ascent()) / 2f
+                canvas.drawText("Number pad", suggestionRect.centerX(),
+                    ty, textPaint)
             }
             else -> {
                 // Password field: bar stays, words do not.
@@ -1661,6 +1732,125 @@ class KeyboardView(context: Context) : View(context) {
         drawMicIcon(canvas, micRect)
     }
 
+    /** Gear panel: every toolbar tool in one place (owner v0.6.5). */
+    private fun drawToolsPanel(canvas: Canvas, stripH: Float, headerH: Float) {
+        fun toolCard(rect: RectF, label: String, active: Boolean,
+                     drawIcon: (RectF, Int) -> Unit) {
+            drawCard(canvas, rect, theme.keyBg, dp(14f))
+            if (active) {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = dp(1.8f)
+                paint.color = theme.accent
+                canvas.drawRoundRect(rect, dp(14f), dp(14f), paint)
+                paint.style = Paint.Style.FILL
+            }
+            val iconRect = RectF(rect.left, rect.top + dp(4f),
+                rect.right, rect.top + dp(36f))
+            drawIcon(iconRect, if (active) theme.accent else theme.text)
+            textPaint.color = theme.text
+            textPaint.textSize = sp(12.5f)
+            val ty = rect.bottom - dp(10f)
+            canvas.drawText(label, rect.centerX(), ty, textPaint)
+        }
+        toolCard(toolPadRect,
+            if (mode == LayoutMode.NUMBER_PAD) "Close pad" else "Number pad",
+            mode == LayoutMode.NUMBER_PAD) { r, c ->
+            drawNumberPadIcon(canvas, r, c)
+        }
+        toolCard(toolClipRect, "Clipboard", false) { r, c ->
+            drawClipboardIcon(canvas, r, c)
+        }
+        toolCard(toolEditRect, "Quick edit", false) { r, c ->
+            drawPencilIcon(canvas, r, c)
+        }
+        // Themes: 12 mini previews, tap applies immediately.
+        val themeLabelY = toolPadRect.bottom + dp(24f)
+        textPaint.color = theme.text
+        textPaint.textSize = sp(14f)
+        textPaint.isFakeBoldText = true
+        textPaint.textAlign = Paint.Align.LEFT
+        canvas.drawText("Themes", dp(10f), themeLabelY, textPaint)
+        textPaint.isFakeBoldText = false
+        textPaint.textAlign = Paint.Align.CENTER
+        val saved = prefs().getString(Prefs.KEY_THEME, null)
+            ?: KeyboardTheme.THEME_LIGHT
+        toolThemeRects.forEach { (id, rect) ->
+            val t = KeyboardTheme.byName(id)
+            drawCard(canvas, rect, t.keyboardBg, dp(10f))
+            if (id == saved) {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = dp(2f)
+                paint.color = theme.accent
+                canvas.drawRoundRect(rect, dp(10f), dp(10f), paint)
+                paint.style = Paint.Style.FILL
+            }
+            val chipW = (rect.width() - dp(16f)) / 3f
+            listOf(t.keyBg, t.keyFunctionBg, t.enterBg)
+                .forEachIndexed { i, color ->
+                    paint.color = color
+                    canvas.drawRoundRect(
+                        RectF(rect.left + dp(6f) + i * (chipW + dp(2f)),
+                            rect.top + dp(7f),
+                            rect.left + dp(6f) + i * (chipW + dp(2f)) + chipW,
+                            rect.top + dp(21f)),
+                        dp(4f), dp(4f), paint)
+                }
+            val name = KeyboardTheme.ALL.first { it.first == id }.second
+                .substringBefore(" ")
+            textPaint.color = t.text
+            textPaint.textSize = sp(9.5f)
+            canvas.drawText(name, rect.centerX(), rect.bottom - dp(6f),
+                textPaint)
+            if (id == saved) {
+                drawCheckIcon(canvas,
+                    RectF(rect.right - dp(20f), rect.top, rect.right,
+                        rect.top + dp(20f)), theme.accent)
+            }
+        }
+        // Height stepper + Settings, side by side.
+        val bottomRect = RectF(dp(8f), toolSettingsRect.top,
+            toolSettingsRect.left - dp(4f), toolSettingsRect.bottom)
+        drawCard(canvas, bottomRect, theme.keyBg, dp(14f))
+        drawHeightIcon(canvas,
+            RectF(bottomRect.left + dp(2f), bottomRect.top,
+                bottomRect.left + dp(34f), bottomRect.bottom), theme.text)
+        textPaint.color = theme.text
+        textPaint.textSize = sp(12.5f)
+        textPaint.textAlign = Paint.Align.LEFT
+        canvas.drawText("Height", bottomRect.left + dp(34f),
+            bottomRect.centerY() + dp(4f), textPaint)
+        textPaint.textAlign = Paint.Align.CENTER
+        drawCard(canvas, toolHeightMinusRect, theme.keyFunctionBg, dp(12f))
+        drawCard(canvas, toolHeightPlusRect, theme.keyFunctionBg, dp(12f))
+        textPaint.color = theme.text
+        textPaint.textSize = sp(18f)
+        val btnTy = toolHeightMinusRect.centerY() -
+            (textPaint.descent() + textPaint.ascent()) / 2f
+        canvas.drawText("−", toolHeightMinusRect.centerX(), btnTy, textPaint)
+        canvas.drawText("+", toolHeightPlusRect.centerX(), btnTy, textPaint)
+        textPaint.textSize = sp(13f)
+        textPaint.isFakeBoldText = true
+        canvas.drawText("${Prefs.heightPercent(context)}%",
+            (toolHeightMinusRect.right + toolHeightPlusRect.left) / 2f,
+            btnTy, textPaint)
+        textPaint.isFakeBoldText = false
+        drawCard(canvas, toolSettingsRect, theme.keyBg, dp(14f))
+        drawGearIcon(canvas,
+            RectF(toolSettingsRect.left + dp(6f), toolSettingsRect.top,
+                toolSettingsRect.left + dp(44f), toolSettingsRect.bottom),
+            theme.text)
+        textPaint.color = theme.text
+        textPaint.textSize = sp(14f)
+        textPaint.textAlign = Paint.Align.LEFT
+        canvas.drawText("Settings", toolSettingsRect.left + dp(46f),
+            toolSettingsRect.centerY() + dp(5f), textPaint)
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.color = theme.textSecondary
+        textPaint.textSize = sp(16f)
+        canvas.drawText("›", toolSettingsRect.right - dp(16f),
+            toolSettingsRect.centerY() + dp(5f), textPaint)
+    }
+
     private fun drawPanel(canvas: Canvas) {
         val stripH = stripHeight()
         val headerH = dp(48f)
@@ -1673,7 +1863,11 @@ class KeyboardView(context: Context) : View(context) {
         val headerTy = stripH + headerH / 2f -
             (textPaint.descent() + textPaint.ascent()) / 2f
         canvas.drawText(
-            if (panel == Panel.CLIPBOARD) "Clipboard" else "Quick edit",
+            when (panel) {
+                Panel.CLIPBOARD -> "Clipboard"
+                Panel.TOOLS -> "Tools"
+                else -> "Quick edit"
+            },
             dp(16f), headerTy, textPaint
         )
         textPaint.isFakeBoldText = false
@@ -1685,11 +1879,11 @@ class KeyboardView(context: Context) : View(context) {
                 if (System.currentTimeMillis() < clearArmedUntil) "Sure?" else "Clear",
                 panelClearRect.centerX(), headerTy, textPaint)
         }
-        textPaint.color = theme.textSecondary
-        textPaint.textSize = sp(18f)
-        canvas.drawText("✕", panelCloseRect.centerX(), headerTy, textPaint)
+        drawCloseIcon(canvas, panelCloseRect, theme.textSecondary)
 
-        if (panel == Panel.CLIPBOARD) {
+        if (panel == Panel.TOOLS) {
+            drawToolsPanel(canvas, stripH, headerH)
+        } else if (panel == Panel.CLIPBOARD) {
             if (clipboardItems.isEmpty()) {
                 textPaint.color = theme.textSecondary
                 textPaint.textSize = sp(14f)
@@ -1736,9 +1930,7 @@ class KeyboardView(context: Context) : View(context) {
                     if (row.item.pinned) "Pinned" else "Pin",
                     row.pinRect.centerX(), itemTy, textPaint
                 )
-                textPaint.color = theme.textSecondary
-                textPaint.textSize = sp(15f)
-                canvas.drawText("✕", row.deleteRect.centerX(), itemTy, textPaint)
+                drawCloseIcon(canvas, row.deleteRect, theme.textSecondary)
             }
             canvas.restore()
         } else {
@@ -1831,7 +2023,7 @@ class KeyboardView(context: Context) : View(context) {
                     val cx = pk.rect.centerX()
                     val cy = pk.rect.centerY()
                     paint.style = Paint.Style.STROKE
-                    paint.strokeWidth = dp(2.4f)
+                    paint.strokeWidth = dp(2f)
                     paint.strokeCap = Paint.Cap.ROUND
                     paint.strokeJoin = Paint.Join.ROUND
                     paint.color = Color.WHITE
@@ -2072,10 +2264,7 @@ class KeyboardView(context: Context) : View(context) {
         micRect.contains(x, y) -> micRect to "Voice typing"
         candidateRects.any { it.second.contains(x, y) } ->
             candidateRects.first { it.second.contains(x, y) }.second to ""
-        numberPadIconRect.contains(x, y) -> numberPadIconRect to "Number pad"
-        clipboardIconRect.contains(x, y) -> clipboardIconRect to "Clipboard"
-        editIconRect.contains(x, y) -> editIconRect to "Quick edit"
-        gearRect.contains(x, y) -> gearRect to "Settings"
+        gearRect.contains(x, y) -> gearRect to "Tools"
         else -> null
     }
 
@@ -2089,21 +2278,51 @@ class KeyboardView(context: Context) : View(context) {
             candidateRects.any { it.second.contains(x, y) } ->
                 l.onCandidateTap(
                     candidateRects.first { it.second.contains(x, y) }.first)
-            numberPadIconRect.contains(x, y) -> l.onOpenNumberPad()
-            clipboardIconRect.contains(x, y) -> {
-                if (panel == Panel.CLIPBOARD) closePanel() else l.onRequestClipboard()
-            }
-            editIconRect.contains(x, y) -> {
-                if (panel == Panel.QUICK_EDIT) closePanel() else showPanel(Panel.QUICK_EDIT)
-            }
-            gearRect.contains(x, y) -> l.onOpenSettings()
+            gearRect.contains(x, y) ->
+                if (panel == Panel.TOOLS) closePanel()
+                else showPanel(Panel.TOOLS)
         }
+    }
+
+    /** Height stepper in the tools panel; panel stays open. */
+    private fun adjustHeight(delta: Int) {
+        val next = (Prefs.heightPercent(context) + delta).coerceIn(85, 120)
+        prefs().edit().putInt(Prefs.KEY_HEIGHT_PERCENT, next).apply()
+        keyFeedback()
+        requestLayout()
+        invalidate()
     }
 
     private fun panelTap(x: Float, y: Float) {
         val l = listener ?: return
         when {
             panelCloseRect.contains(x, y) -> closePanel()
+            panel == Panel.TOOLS && toolPadRect.contains(x, y) -> {
+                closePanel()
+                l.onOpenNumberPad()
+            }
+            panel == Panel.TOOLS && toolClipRect.contains(x, y) -> {
+                closePanel()
+                l.onRequestClipboard()
+            }
+            panel == Panel.TOOLS && toolEditRect.contains(x, y) ->
+                showPanel(Panel.QUICK_EDIT)
+            panel == Panel.TOOLS &&
+                toolThemeRects.any { it.second.contains(x, y) } -> {
+                val id = toolThemeRects.first { it.second.contains(x, y) }.first
+                prefs().edit().putString(Prefs.KEY_THEME, id).apply()
+                theme = KeyboardTheme.byName(id)
+                keyFeedback()
+                closePanel()
+            }
+            panel == Panel.TOOLS && toolHeightMinusRect.contains(x, y) ->
+                adjustHeight(-5)
+            panel == Panel.TOOLS && toolHeightPlusRect.contains(x, y) ->
+                adjustHeight(5)
+            panel == Panel.TOOLS && toolSettingsRect.contains(x, y) -> {
+                closePanel()
+                l.onOpenSettings()
+            }
             panel == Panel.CLIPBOARD && panelClearRect.contains(x, y) -> {
                 if (System.currentTimeMillis() < clearArmedUntil) {
                     clearArmedUntil = 0L
