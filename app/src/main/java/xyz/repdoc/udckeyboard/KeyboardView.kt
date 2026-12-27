@@ -1300,18 +1300,30 @@ class KeyboardView(context: Context) : View(context) {
         // emoji moved to the bottom row where globe was.
         val pillTop = trH + dp(5f)
         val pillBottom = trH + stripH - dp(5f)
-        val rightW = minOf(dp(88f), width * 0.26f)
         val gearW = dp(46f)
-        rightPillRect = RectF(width - sidePad - rightW, pillTop,
-            width - sidePad, pillBottom)
         gearRect = RectF(sidePad, pillTop, sidePad + gearW, pillBottom)
-        centrePillRect = RectF(gearRect.right + dp(6f), pillTop,
-            rightPillRect.left - dp(6f), pillBottom)
+        // Translate + mic are dead buttons in the number pad and in
+        // password/OTP fields (suggestionsEnabled off there): hide the
+        // whole right pill and let the centre pill take the space.
+        // Gear stays. Empty rects = no draw, no touch target.
+        if (mode != LayoutMode.NUMBER_PAD && suggestionsEnabled) {
+            val rightW = minOf(dp(88f), width * 0.26f)
+            rightPillRect = RectF(width - sidePad - rightW, pillTop,
+                width - sidePad, pillBottom)
+            centrePillRect = RectF(gearRect.right + dp(6f), pillTop,
+                rightPillRect.left - dp(6f), pillBottom)
+            translatePickRect = RectF(rightPillRect.left, pillTop,
+                rightPillRect.centerX(), pillBottom)
+            micRect = RectF(rightPillRect.centerX(), pillTop,
+                rightPillRect.right, pillBottom)
+        } else {
+            rightPillRect = RectF()
+            translatePickRect = RectF()
+            micRect = RectF()
+            centrePillRect = RectF(gearRect.right + dp(6f), pillTop,
+                width - sidePad, pillBottom)
+        }
         suggestionRect = centrePillRect
-        translatePickRect = RectF(rightPillRect.left, pillTop,
-            rightPillRect.centerX(), pillBottom)
-        micRect = RectF(rightPillRect.centerX(), pillTop,
-            rightPillRect.right, pillBottom)
         // Strip tool icons are gone (gear panel); keep rects empty so
         // no stale target survives.
         numberPadIconRect = RectF()
@@ -1334,7 +1346,13 @@ class KeyboardView(context: Context) : View(context) {
         }
         layoutExtraKeys(trH + stripH + dp(2f))
         val result = mutableListOf<PlacedKey>()
-        var y = trH + stripH + extraKeysHeight() + dp(2f)
+        // Number pad (owner screenshot 2026-12-28: bottom row below the
+        // screen): the pad rows stretch over the extra-keys area too
+        // (see totalH below), so they must START right below the strip.
+        // Starting after the reserved extra-keys height as well counted
+        // that ~82dp twice and pushed the ÷/ABC/0/enter row off-screen.
+        var y = trH + stripH + dp(2f) +
+            if (mode == LayoutMode.NUMBER_PAD) 0f else extraKeysHeight()
         // Key unit from the 10-key row: 10 units + 9 inner gaps + 2 side
         // pads (= gap each) exactly fill the width. The inset 9-key row
         // (all weight 1) reuses that unit and is centred; every other row
@@ -2524,10 +2542,13 @@ class KeyboardView(context: Context) : View(context) {
         // Right pill (v0.7.1): translate + mic. Emoji moved to the
         // bottom row where the globe key was; this button translates
         // the selection (or whole field) in one tap, with Undo.
-        drawCard(canvas, rightPillRect, theme.pillBg, radius)
-        drawTranslateIcon(canvas, translatePickRect,
-            if (translateMode) theme.accent else theme.textSecondary)
-        drawMicIcon(canvas, micRect)
+        // Hidden in the number pad / password fields (empty rect).
+        if (!rightPillRect.isEmpty) {
+            drawCard(canvas, rightPillRect, theme.pillBg, radius)
+            drawTranslateIcon(canvas, translatePickRect,
+                if (translateMode) theme.accent else theme.textSecondary)
+            drawMicIcon(canvas, micRect)
+        }
     }
 
     /** Gear panel: every toolbar tool in one place (owner v0.6.5). */
