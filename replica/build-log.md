@@ -189,3 +189,17 @@ Owner অন্য keyboard-এর number pad-এর video দেখে: "alada 
 - versionCode 12, versionName 0.6.3।
 - Device test: owner-এর ফোনে বাকি।
 - Actions run 52102772429 — success (commit 9f18d31)। APK 1301827 bytes, sha256 4d0cb97454434d4d3dc52391afa99c4bb264f13ab0fe2bd5c4daf272d28b35c1।
+
+## v0.6.4 — number-pad UX polish (owner screenshot "Ux emon kno?"), 2026-12-27
+
+Owner device screenshot-এ pad-এর defect: বাংলা অঙ্ক পাতলা/ছোট (৪ দেখতে 8, ০ ছোট o), প্রতি digit key-তে corner Latin hint-এর ভিড়, bottom row চাপা (space সরু, গায়ে "অভ্র" লেখা; 0 সরু; enter arrow বড়), strip icon মিশ্র style (নীল 123, ✎/⚙ glyph — gear দেখতে সূর্যের মতো), app header title status bar-এর নিচে কাটা, key-র ফাঁক বেশি। Owner correction তিনটা: (1) "8 er nice 0 thakbe number pad e . lagbe na r Keybord layout dekhan lgbena" — ০ ৮-এর নিচে, decimal key নেই, pad-এ layout দেখানো যাবে না; (2) "number pad e space e thakbe na" — space key-ও নেই; (3) "দুটোই বাদ দাও" — pad-এ অ|En switcher-ও নেই, ১২৩/123 digit-script toggle-ও নেই (letter layout-এ অ|En আগের মতোই)।
+
+- Pad final grid: সারি ১ `+ ১ ২ ৩ ⌫`, সারি ২ `− ৪ ৫ ৬ %`, সারি ৩ `× ৭ ৮ ৯ =`, সারি ৪ `÷ ABC ০ enter` (÷ 0.85, ABC 0.95, ০ 1.9, enter 2.2 weight; 393dp-এ ০ 117dp চওড়া, centre ৮-এর centre থেকে ~5dp পাশে; enter 135dp নীল)। Decimal key নেই, space key নেই, script toggle নেই — digit script entry অনুযায়ী fixed (বাংলা layout→বাংলা অঙ্ক, English/number field→Latin; অন্য script অঙ্ক long-press-এ, comma ০ long-press-এ)।
+- Pad glyph: digit/operator 20→30sp bold, centred; corner hint pad-এ আঁকা হয় না (hint data long-press popup-এর default হিসেবে থাকে, variant আগের মতোই কাজ করে)। Backspace icon ছোট/পরিষ্কার outline, enter arrow স্বাভাবিক মাপে। Pad gap 6→5dp, radius letter keyboard-এর মতোই 14dp, মোট height অপরিবর্তিত।
+- Strip icon এক সেট: সব নিজে আঁকা outline, ~22dp optical box, 1.9dp stroke, একই রঙ, accent শুধু active অবস্থায় — 123 এখন outlined key tile-এর ভেতরে, clipboard, pencil (quick-edit), আসল gear (দাঁত + centre hole), emoji face, mic outline capsule। Letter layout-সহ সব জায়গায় একই সেট। Pad খোলা থাকলে অ|En pill লুকানো ও disabled, centre pill ওই জায়গা নেয়; strip icon থাকে।
+- App: window inset অনুযায়ী body-র top/bottom padding — header title/icon status bar-এর নিচে কাটবে না।
+- আচরণ অপরিবর্তিত: entry point দুটো, ASCII operator, long-press variant, ABC return, field নিয়ম, theme, height slider।
+- Layout math simulation 320–1280dp: digit key 393dp-এ 77dp, bottom row ÷43/ABC48/০117/enter135dp; 320dp-এ digit 61dp, ০ 93dp।
+- versionCode 13, versionName 0.6.4।
+- Device test: owner-এর ফোনে বাকি।
+- Actions: run 52108453710 success (polish), run 52108667028 fail (PAD_SCRIPT সরাতে গিয়ে label-size when branch ভেঙেছিল — নিজের ভুল, fix commit d80c13c), run 52108818344 success (চূড়ান্ত)। APK 1303163 bytes, sha256 69d1826626c9d27368a2919588b74deb9446efa9c9340f4d9b8337df954e6873।
