@@ -316,3 +316,10 @@ Owner 03:21 Dhaka: "take = টেক হয়ে যাচ্ছে ফিক�
 - Loanword `take→টেক` সরানো; অন্য mapping অপরিবর্তিত। Audit-এ একই ধরনের সম্ভাব্য সংঘাতের list owner সিদ্ধান্তের জন্য report-এ দেওয়া (make=মাকে, hate=হাতে, rate=রাতে, tell=তেল, come=কমে, man=মান, car=কার, data=দাতা, book=বুক, bill=বিল, see=সে, date=দাঁতে ইত্যাদি) — owner না বললে সরানো হয়নি।
 - versionCode 23, versionName 0.7.7। Device test বাকি — take লিখলে টাকে, app লিখলে অ্যাপ।
 - Actions run 52173384320: attempt 1-এ debug job Maven Central 429-এ fail, release success; failed job rerun (attempt 2) success। arm64 release APK 17803890 bytes, sha256 f4afe3b7ece5d306bc6f1c8a64d6ac2eb706fca63ac3650da8ddcd777ca7c387। Certificate DN: `CN=Md Abdullah Al Emon, O=Repdoc, L=Bogura, ST=Rajshahi, C=BD`। GitHub Release v0.7.7 published, asset যাচাই। `replica/screens/` repo-তে নেই (404), secret নেই।
+
+## v0.7.8 — strong loanword conflicts removed, 2026-12-28
+
+Owner 04:04 Dhaka tapped "শক্তিশালী সংঘাতগুলোও সরাও".
+
+- Removed loanword mappings make, hate, rate, tell, come, man, data, see, date, june (roman also common Bangla: মাকে/হাতে/রাতে/তেল/কমে/মান/দাতা/সে/দাঁতে/জুনে). Kept established same-spelling loanwords car/book/bill/bus and the whole medium list.
+- versionCode 24, versionName 0.7.8. Device test pending — make→মাকে, data→দাতা, app→অ্যাপ, bus→বাস.

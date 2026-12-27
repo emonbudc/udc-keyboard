@@ -11,8 +11,8 @@ android {
         applicationId = "xyz.repdoc.udckeyboard"
         minSdk = 24
         targetSdk = 34
-        versionCode = 23
-        versionName = "0.7.7"
+        versionCode = 24
+        versionName = "0.7.8"
     }
 
     // Release signing (owner decision 2026-12-28): own keystore in the
