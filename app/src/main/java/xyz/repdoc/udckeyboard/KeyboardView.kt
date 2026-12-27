@@ -1812,13 +1812,13 @@ class KeyboardView(context: Context) : View(context) {
                         textPaint.textSize = when {
                             inPad && key.type == KeyType.CHAR -> sp(30f)
                             key.type == KeyType.SYMBOL_TOGGLE ||
-                                key.type == KeyType.SYMBOL_PAGE ||
+                                key.type == KeyType.SYMBOL_PAGE -> sp(16f)
                             key.type == KeyType.EMOJI_TOGGLE -> sp(21f)
                             else -> sp(20f)
                         }
                         textPaint.isFakeBoldText = inPad ||
                             key.type == KeyType.SYMBOL_TOGGLE ||
-                            key.type == KeyType.SYMBOL_PAGE ||
+                            key.type == KeyType.SYMBOL_PAGE
                         if (key.type == KeyType.SYMBOL_TOGGLE ||
                             key.type == KeyType.SYMBOL_PAGE) {
                             var labelSp = 16f
