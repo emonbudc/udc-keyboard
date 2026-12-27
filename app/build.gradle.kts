@@ -21,6 +21,18 @@ android {
         }
     }
 
+    // ML Kit ships native libraries per ABI; a universal APK was
+    // 67 MB. Split per ABI instead (owner phone = arm64-v8a) so the
+    // installable APK stays as small as the small-model choice meant.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+            isUniversalApk = false
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
