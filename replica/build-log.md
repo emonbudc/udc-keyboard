@@ -308,3 +308,11 @@ Owner screenshot 02:00 Dhaka ("এটা?"): OTP field-এ pad খুলেছ�
 - **Strip**: number pad ও password/OTP field-এ translate + mic pill লুকানো (dead button ছিল), centre pill পুরো জায়গা নেয়, gear থাকে। "Number pad" label আগের মতো।
 - versionCode 22, versionName 0.7.6। Device test বাকি — OTP/number field-এ pad-এর ৪ সারিই দেখা, 123 long-press pad, height slider 85/120%, landscape owner-এর ফোনে যাচাই ছাড়া "হয়েছে" নয়। v0.7.5 থেকে auto-update prompt-এর প্রথম আসল test এই version-এ।
 - Actions run 52163707037 success প্রথমবারেই (commit b2d2681)। arm64 release APK 17803894 bytes, sha256 3d96cc7221917edb039be393758ea15f43f089b73a2a77b48a1ed0f5ecb58e29। Certificate DN: `CN=Md Abdullah Al Emon, O=Repdoc, L=Bogura, ST=Rajshahi, C=BD`। GitHub Release v0.7.6 published, asset যাচাই। `replica/screens/` repo-তে নেই, secret নেই।
+
+## v0.7.7 — take mapping removed, 2026-12-28
+
+Owner 03:21 Dhaka: "take = টেক হয়ে যাচ্ছে ফিক্স করো" (take phonetic = টাকে)।
+
+- Loanword `take→টেক` সরানো; অন্য mapping অপরিবর্তিত। Audit-এ একই ধরনের সম্ভাব্য সংঘাতের list owner সিদ্ধান্তের জন্য report-এ দেওয়া (make=মাকে, hate=হাতে, rate=রাতে, tell=তেল, come=কমে, man=মান, car=কার, data=দাতা, book=বুক, bill=বিল, see=সে, date=দাঁতে ইত্যাদি) — owner না বললে সরানো হয়নি।
+- versionCode 23, versionName 0.7.7। Device test বাকি — take লিখলে টাকে, app লিখলে অ্যাপ।
+- Actions run 52173384320: attempt 1-এ debug job Maven Central 429-এ fail, release success; failed job rerun (attempt 2) success। arm64 release APK 17803890 bytes, sha256 f4afe3b7ece5d306bc6f1c8a64d6ac2eb706fca63ac3650da8ddcd777ca7c387। Certificate DN: `CN=Md Abdullah Al Emon, O=Repdoc, L=Bogura, ST=Rajshahi, C=BD`। GitHub Release v0.7.7 published, asset যাচাই। `replica/screens/` repo-তে নেই (404), secret নেই।
