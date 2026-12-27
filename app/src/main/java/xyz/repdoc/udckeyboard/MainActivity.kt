@@ -212,6 +212,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         learnedDb = LearnedWordsDb(this)
         maybeRequestMic(intent)
+        Prefs.migrateLayoutDefaults(this)
         val prefs = getSharedPreferences(Prefs.NAME, Context.MODE_PRIVATE)
 
         val body = LinearLayout(this).apply {
@@ -450,7 +451,7 @@ class MainActivity : Activity() {
             layoutToggles.add(toggle)
         }
         layoutToggle("অ", null, "Avro phonetic (অভ্র)", Prefs.KEY_LAYOUT_AVRO)
-        layoutToggle("ন", null, "Jatiyo — National (জাতীয়)", Prefs.KEY_LAYOUT_JATIYO)
+        layoutToggle("ন", null, "Jatiyo — National (জাতীয়)", Prefs.KEY_LAYOUT_JATIYO, defaultOn = false)
         layoutToggle("প", null, "Probhat (প্রভাত)", Prefs.KEY_LAYOUT_PROBHAT, defaultOn = false)
         layoutToggle(null, IconView.Kind.GLOBE, "English", Prefs.KEY_LAYOUT_ENGLISH)
 

@@ -76,6 +76,7 @@ class KeyboardService : InputMethodService(), KeyboardListener {
 
     override fun onCreate() {
         super.onCreate()
+        Prefs.migrateLayoutDefaults(this)
         clipboardManager =
             getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         clipboardManager?.addPrimaryClipChangedListener(clipListener)
@@ -507,12 +508,15 @@ class KeyboardService : InputMethodService(), KeyboardListener {
         val view = keyboardView ?: return
         val enabled = Prefs.enabledLayouts(this)
         if (mode !in enabled) {
-            Toast.makeText(
-                this,
-                "That layout is turned off in settings.",
-                Toast.LENGTH_SHORT
-            ).show()
-            return
+            // Gear panel can enable a layout (owner v0.6.6: Jatiyo /
+            // Probhat default off, enable from settings or gear).
+            val key = when (mode) {
+                LayoutMode.PHONETIC -> Prefs.KEY_LAYOUT_AVRO
+                LayoutMode.JATIYO -> Prefs.KEY_LAYOUT_JATIYO
+                LayoutMode.PROBHAT -> Prefs.KEY_LAYOUT_PROBHAT
+                else -> Prefs.KEY_LAYOUT_ENGLISH
+            }
+            Prefs.prefs(this).edit().putBoolean(key, true).apply()
         }
         commitComposing()
         lastWord = ""

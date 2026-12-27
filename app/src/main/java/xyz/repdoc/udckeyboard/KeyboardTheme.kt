@@ -274,15 +274,30 @@ object Prefs {
         prefs(context).getInt(KEY_HEIGHT_PERCENT, 100).coerceIn(85, 120)
 
     /**
+     * v0.6.6 layout defaults (owner order): fresh install = Avro +
+     * English only; Jatiyo/Probhat OFF until enabled in settings or
+     * the gear panel. Existing installs keep their choices: if any
+     * preference was already saved before this version and Jatiyo was
+     * never explicitly set, its old default-ON is written out so the
+     * upgrade does not silently turn it off.
+     */
+    fun migrateLayoutDefaults(context: android.content.Context) {
+        val prefs = prefs(context)
+        if (prefs.contains(KEY_LAYOUT_JATIYO)) return
+        val existingInstall = prefs.all.isNotEmpty()
+        prefs.edit().putBoolean(KEY_LAYOUT_JATIYO, existingInstall).apply()
+    }
+
+    /**
      * Enabled layouts in swipe-cycle order: Avro -> Jatiyo -> Probhat ->
-     * English. Probhat defaults OFF so the swipe cycle stays short until
-     * the user enables it in the layout picker.
+     * English. Only enabled layouts cycle (space swipe / globe).
      */
     fun enabledLayouts(context: android.content.Context): List<LayoutMode> {
+        migrateLayoutDefaults(context)
         val prefs = prefs(context)
         val list = mutableListOf<LayoutMode>()
         if (prefs.getBoolean(KEY_LAYOUT_AVRO, true)) list.add(LayoutMode.PHONETIC)
-        if (prefs.getBoolean(KEY_LAYOUT_JATIYO, true)) list.add(LayoutMode.JATIYO)
+        if (prefs.getBoolean(KEY_LAYOUT_JATIYO, false)) list.add(LayoutMode.JATIYO)
         if (prefs.getBoolean(KEY_LAYOUT_PROBHAT, false)) list.add(LayoutMode.PROBHAT)
         if (prefs.getBoolean(KEY_LAYOUT_ENGLISH, true)) list.add(LayoutMode.ENGLISH)
         return if (list.isEmpty()) listOf(LayoutMode.PHONETIC) else list
