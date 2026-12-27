@@ -298,6 +298,10 @@ class KeyboardView(context: Context) : View(context) {
     private var emojiLongPressRunnable: Runnable? = null
     private var emojiTabScroll = 0f
     private var emojiTabScrollAtDown = 0f
+    // Pressed emoji cell / skin-tone cell (soft highlight only while
+    // touching; idle cells have no outline/border/background — owner).
+    private var pressedEmojiIdx = -1
+    private var pressedVariantIdx = -1
 
     private fun dp(v: Float): Float = v * resources.displayMetrics.density
     private fun sp(v: Float): Float = v * resources.displayMetrics.scaledDensity
@@ -646,11 +650,13 @@ class KeyboardView(context: Context) : View(context) {
         if (emojiCategory == 0) "Recent"
         else EmojiData.categories[emojiCategory - 1].name
 
-    private val emojiTabH: Float get() = dp(48f)
+    private val emojiTabH: Float get() = dp(52f)
     private val emojiBottomH: Float get() = dp(52f)
     // UX audit: cells at least ~48dp wide (was ~40dp at 320dp width).
-    private fun emojiCols(): Int = (width / dp(48f)).toInt().coerceIn(5, 16)
-    private fun emojiCellW(): Float = width.toFloat() / emojiCols()
+    // 6dp side padding so edge emoji are not flush with the screen.
+    private fun emojiCols(): Int =
+        ((width - dp(12f)) / dp(48f)).toInt().coerceIn(5, 16)
+    private fun emojiCellW(): Float = (width - dp(12f)) / emojiCols()
     private fun emojiCellH(): Float =
         dp(if (resources.configuration.orientation ==
             android.content.res.Configuration.ORIENTATION_LANDSCAPE) 40f else 48f)
@@ -666,9 +672,11 @@ class KeyboardView(context: Context) : View(context) {
         val bottomH = emojiBottomH
         val gridTop = tabH
         val gridBottom = height - bottomH
-        // Category tab bar: Recent (clock) + fixed category icons.
-        drawCard(canvas, RectF(dp(8f), dp(6f), width - dp(8f), tabH - dp(2f)),
-            theme.pillBg, dp(12f))
+        // Category tab bar: Recent (own-drawn clock) + category icons.
+        // Selected = accent pill behind the icon + full-strength icon;
+        // unselected icons faded. Squarer radius language (v0.7.0).
+        drawCard(canvas, RectF(dp(8f), dp(6f), width - dp(8f), tabH - dp(4f)),
+            theme.pillBg, dp(10f))
         val tabCount = EmojiData.categories.size + 1
         // UX audit: fixed 48dp tabs, horizontally scrollable (10 tabs
         // squeezed into 320dp were 32dp each).
@@ -677,45 +685,76 @@ class KeyboardView(context: Context) : View(context) {
         emojiTabScroll = emojiTabScroll.coerceIn(0f, maxTabScroll)
         canvas.save()
         canvas.clipRect(dp(8f), 0f, width - dp(8f), tabH)
+        val tabCy = dp(6f) + (tabH - dp(10f)) / 2f
         for (i in 0 until tabCount) {
-            val cx = tabW * i + tabW / 2f - emojiTabScroll
+            val left = tabW * i - emojiTabScroll
+            val cx = left + tabW / 2f
             val selected = i == emojiCategory
-            textPaint.textSize = sp(19f)
-            textPaint.alpha = if (selected) 255 else 120
-            if (i == 0) {
-                textPaint.color = if (selected) theme.accent else theme.textSecondary
-                val ty = tabH / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
-                canvas.drawText("◷", cx, ty, textPaint)
-            } else {
-                val ty = tabH / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
-                canvas.drawText(EmojiData.categories[i - 1].icon, cx, ty, textPaint)
-            }
             if (selected) {
+                paint.color = Color.argb(38, Color.red(theme.accent),
+                    Color.green(theme.accent), Color.blue(theme.accent))
+                canvas.drawRoundRect(
+                    RectF(left + dp(5f), dp(10f), left + tabW - dp(5f),
+                        tabH - dp(8f)), dp(8f), dp(8f), paint)
                 paint.color = theme.accent
-                canvas.drawRect(tabW * i + dp(6f) - emojiTabScroll, tabH - dp(3f),
-                    tabW * (i + 1) - dp(6f) - emojiTabScroll, tabH, paint)
+                canvas.drawRoundRect(
+                    RectF(left + dp(14f), tabH - dp(6f),
+                        left + tabW - dp(14f), tabH - dp(3.5f)),
+                    dp(1.5f), dp(1.5f), paint)
+            }
+            textPaint.textSize = sp(if (selected) 20f else 19f)
+            textPaint.alpha = if (selected) 255 else 115
+            if (i == 0) {
+                // Recent clock, own outline drawing (no glyph font).
+                val color = if (selected) theme.accent else theme.textSecondary
+                iconStroke(color)
+                canvas.drawCircle(cx, tabCy, dp(9.5f), paint)
+                canvas.drawLine(cx, tabCy, cx, tabCy - dp(5.5f), paint)
+                canvas.drawLine(cx, tabCy, cx + dp(4f), tabCy + dp(2f), paint)
+                paint.style = Paint.Style.FILL
+            } else {
+                val ty = tabCy -
+                    (textPaint.descent() + textPaint.ascent()) / 2f
+                canvas.drawText(EmojiData.categories[i - 1].icon, cx, ty, textPaint)
             }
         }
         canvas.restore()
         textPaint.alpha = 255
+        // Subtle divider between tab bar and grid.
+        paint.color = theme.keyFunctionBg
+        canvas.drawRect(dp(12f), tabH - dp(1f), width - dp(12f), tabH, paint)
 
         // Scrollable grid.
         val list = emojiList()
         emojiScroll = emojiScroll.coerceIn(0f, emojiMaxScroll())
         if (list.isEmpty()) {
+            // Polished empty state: clock mark, title, hint.
+            val cx = width / 2f
+            val cy = gridTop + dp(56f)
+            iconStroke(theme.textSecondary)
+            canvas.drawCircle(cx, cy, dp(15f), paint)
+            canvas.drawLine(cx, cy, cx, cy - dp(8.5f), paint)
+            canvas.drawLine(cx, cy, cx + dp(6f), cy + dp(3f), paint)
+            paint.style = Paint.Style.FILL
+            textPaint.color = theme.text
+            textPaint.textSize = sp(15f)
+            textPaint.isFakeBoldText = true
+            canvas.drawText("No recent emoji yet", cx, cy + dp(38f), textPaint)
+            textPaint.isFakeBoldText = false
             textPaint.color = theme.textSecondary
-            textPaint.textSize = sp(14f)
-            val cy = gridTop + dp(52f)
-            canvas.drawText("No recent emoji yet.", width / 2f, cy, textPaint)
-            canvas.drawText("Emoji you use will appear here.",
-                width / 2f, cy + dp(22f), textPaint)
+            textPaint.textSize = sp(13f)
+            canvas.drawText("Emoji you use will appear here for quick access.",
+                cx, cy + dp(60f), textPaint)
         } else {
             val cols = emojiCols()
             val cellW = emojiCellW()
             val cellH = emojiCellH()
             canvas.save()
             canvas.clipRect(0f, gridTop, width.toFloat(), gridBottom)
-            textPaint.textSize = sp(25f)
+            // Only visible rows are drawn (scroll stays cheap).
+            // Idle cells: NO outline/border/background (owner) —
+            // emoji float on the panel; only the touched cell gets
+            // a soft highlight and a slight size lift.
             val firstRow = (emojiScroll / cellH).toInt()
             val lastRow = ((emojiScroll + (gridBottom - gridTop)) / cellH).toInt() + 1
             for (row in firstRow..lastRow) {
@@ -723,7 +762,18 @@ class KeyboardView(context: Context) : View(context) {
                 for (col in 0 until cols) {
                     val idx = row * cols + col
                     if (idx >= list.size) break
-                    val cx = col * cellW + cellW / 2f
+                    val left = dp(6f) + col * cellW
+                    val cx = left + cellW / 2f
+                    if (idx == pressedEmojiIdx) {
+                        paint.color = Color.argb(40, Color.red(theme.accent),
+                            Color.green(theme.accent), Color.blue(theme.accent))
+                        canvas.drawRoundRect(
+                            RectF(left + dp(3f), top + dp(3f),
+                                left + cellW - dp(3f), top + cellH - dp(3f)),
+                            dp(8f), dp(8f), paint)
+                    }
+                    textPaint.textSize =
+                        sp(if (idx == pressedEmojiIdx) 28f else 26f)
                     val ty = top + cellH / 2f -
                         (textPaint.descent() + textPaint.ascent()) / 2f
                     canvas.drawText(list[idx], cx, ty, textPaint)
@@ -754,9 +804,17 @@ class KeyboardView(context: Context) : View(context) {
             val top = gridBottom - cell - dp(8f)
             val rect = RectF(left, top, left + barW, top + cell)
             drawPopupCard(canvas, rect)
-            textPaint.textSize = sp(25f)
             variants.forEachIndexed { i, emoji ->
                 val cx = left + cell * i + cell / 2f
+                if (i == pressedVariantIdx) {
+                    paint.color = Color.argb(40, Color.red(theme.accent),
+                        Color.green(theme.accent), Color.blue(theme.accent))
+                    canvas.drawRoundRect(
+                        RectF(left + cell * i + dp(3f), top + dp(3f),
+                            left + cell * (i + 1) - dp(3f), top + cell - dp(3f)),
+                        dp(8f), dp(8f), paint)
+                }
+                textPaint.textSize = sp(if (i == pressedVariantIdx) 28f else 26f)
                 val ty = top + cell / 2f -
                     (textPaint.descent() + textPaint.ascent()) / 2f
                 canvas.drawText(emoji, cx, ty, textPaint)
@@ -767,7 +825,7 @@ class KeyboardView(context: Context) : View(context) {
         // the middle, backspace at the right (long-press repeats).
         val bottomTop = height - bottomH
         drawCard(canvas, RectF(dp(8f), bottomTop + dp(2f), width - dp(8f),
-            height - dp(6f)), theme.pillBg, dp(12f))
+            height - dp(6f)), theme.pillBg, dp(10f))
         val ty = bottomTop + bottomH / 2f -
             (textPaint.descent() + textPaint.ascent()) / 2f
         textPaint.color = theme.text
@@ -775,9 +833,9 @@ class KeyboardView(context: Context) : View(context) {
         textPaint.isFakeBoldText = true
         canvas.drawText("ABC", dp(48f), ty, textPaint)
         textPaint.isFakeBoldText = false
-        textPaint.color = theme.textSecondary
-        textPaint.textSize = sp(13f)
-        val catName = emojiCategoryName()
+        textPaint.color = theme.text
+        textPaint.textSize = sp(13.5f)
+        val catName = emojiCategoryName() + " · " + emojiList().size
         val catAvail = width - dp(96f) * 2f - dp(16f)
         val catCount = textPaint.breakText(catName, true, catAvail, null)
         canvas.drawText(
@@ -793,7 +851,7 @@ class KeyboardView(context: Context) : View(context) {
         val gridTop = emojiTabH
         val gridBottom = height - emojiBottomH
         if (y < gridTop || y >= gridBottom) return null
-        val col = (x / emojiCellW()).toInt()
+        val col = ((x - dp(6f)) / emojiCellW()).toInt()
         if (col < 0 || col >= emojiCols()) return null
         val row = ((y - gridTop + emojiScroll) / emojiCellH()).toInt()
         val idx = row * emojiCols() + col
@@ -821,6 +879,27 @@ class KeyboardView(context: Context) : View(context) {
                 emojiTabScrollAtDown = emojiTabScroll
                 pressedRect = RectF(event.x - dp(24f), event.y - dp(24f),
                     event.x + dp(24f), event.y + dp(24f))
+                // Soft pressed highlight target (idle cells stay bare).
+                pressedEmojiIdx = -1
+                pressedVariantIdx = -1
+                emojiVariants?.let { variants ->
+                    val cell = dp(48f)
+                    val barW = cell * variants.size
+                    val left = (width - barW) / 2f
+                    val top = bottomTop - cell - dp(8f)
+                    if (event.x >= left && event.x < left + barW &&
+                        event.y >= top && event.y < top + cell) {
+                        pressedVariantIdx = ((event.x - left) / cell).toInt()
+                    }
+                }
+                if (pressedVariantIdx < 0 && event.y >= tabH &&
+                    event.y < bottomTop) {
+                    val col = ((event.x - dp(6f)) / emojiCellW()).toInt()
+                    val row = ((event.y - tabH + emojiScroll) / emojiCellH()).toInt()
+                    val idx = row * emojiCols() + col
+                    if (col in 0 until emojiCols() &&
+                        idx in emojiList().indices) pressedEmojiIdx = idx
+                }
                 invalidate()
                 val longPressMs = prefs().getInt(Prefs.KEY_LONG_PRESS_MS, 300).toLong()
                 // Backspace (bottom right): long-press repeats.
@@ -863,6 +942,8 @@ class KeyboardView(context: Context) : View(context) {
                     invalidate()
                 } else if (abs(dy) > dp(10f) && downY >= tabH && downY < bottomTop) {
                     emojiMoved = true
+                    pressedEmojiIdx = -1
+                    pressedVariantIdx = -1
                     emojiLongPressRunnable?.let { handler.removeCallbacks(it) }
                     emojiScroll = (emojiScrollAtDown - dy)
                         .coerceIn(0f, emojiMaxScroll())
@@ -874,6 +955,8 @@ class KeyboardView(context: Context) : View(context) {
                 emojiLongPressRunnable?.let { handler.removeCallbacks(it) }
                 emojiLongPressRunnable = null
                 pressedRect = null
+                pressedEmojiIdx = -1
+                pressedVariantIdx = -1
                 invalidate()
                 if (emojiMoved) return true
                 val x = event.x
@@ -928,6 +1011,8 @@ class KeyboardView(context: Context) : View(context) {
                 emojiLongPressRunnable?.let { handler.removeCallbacks(it) }
                 emojiLongPressRunnable = null
                 pressedRect = null
+                pressedEmojiIdx = -1
+                pressedVariantIdx = -1
                 invalidate()
                 return true
             }
